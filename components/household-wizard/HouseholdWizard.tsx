@@ -166,9 +166,13 @@ interface HouseholdWizardProps {
     // Title to display at the top (optional, will use default if not provided)
     title?: string | React.ReactNode;
     // Submit function (different for enrollment vs editing)
-    onSubmit?: (
-        data: FormData,
-    ) => Promise<{ success: boolean; error?: string; householdId?: string }>;
+    onSubmit?: (data: FormData) => Promise<{
+        success: boolean;
+        error?: string;
+        householdId?: string;
+        // The submit handler is already navigating away (e.g. to the user agreement)
+        redirecting?: boolean;
+    }>;
     // Optional function to add comments (passed from the parent for edit mode)
     onAddComment?: (comment: string) => Promise<Comment | undefined>;
     // Optional function to delete comments (passed from the parent for edit mode)
@@ -535,6 +539,8 @@ export function HouseholdWizard({
         try {
             // Submit data using the provided onSubmit function
             const result = await onSubmit(formData);
+
+            if (result.redirecting) return;
 
             if (result.success) {
                 // Check if we should show the add parcels dialog

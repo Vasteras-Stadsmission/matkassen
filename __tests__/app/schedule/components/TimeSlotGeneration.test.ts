@@ -1,8 +1,14 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import {
     generateDaySpecificTimeSlots,
     findTimeGaps,
 } from "../../../../app/[locale]/schedule/components/WeeklyScheduleGrid";
+
+// WeeklyScheduleGrid uses the locale-aware router (via useGoToAgreement)
+vi.mock("@/app/i18n/navigation", () => ({
+    useRouter: () => ({ push: vi.fn() }),
+    usePathname: () => "/schedule",
+}));
 
 describe("Time Slot Generation", () => {
     // Mock location schedule data for testing

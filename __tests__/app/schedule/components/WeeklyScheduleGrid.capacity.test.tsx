@@ -25,6 +25,10 @@ vi.mock("@/app/[locale]/schedule/client-actions", () => ({
 
 vi.mock("next-intl", () => ({ useTranslations: () => translate }));
 vi.mock("@mantine/notifications", () => ({ showNotification: vi.fn() }));
+vi.mock("@/app/i18n/navigation", () => ({
+    useRouter: () => ({ push: vi.fn() }),
+    usePathname: () => "/schedule",
+}));
 vi.mock("@/app/[locale]/schedule/components/TimeSlotCell", () => ({
     default: ({
         time,

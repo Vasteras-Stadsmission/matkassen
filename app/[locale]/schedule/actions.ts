@@ -231,7 +231,7 @@ export const getPickupLocations = protectedReadAction(
  * location id, with booked parcels and the day's limit (null = no limit).
  */
 export const getUpcomingHandouts = protectedReadAction(
-    async (_session): Promise<Record<string, UpcomingHandout[]>> => {
+    async (): Promise<Record<string, UpcomingHandout[]>> => {
         try {
             const today = stockholmTodayKey();
             const dateKeys = enumerateDateKeys(
@@ -318,7 +318,6 @@ async function queryTodaysParcels(locationId?: string): Promise<FoodParcel[]> {
  * Requires authentication. Does not include phone numbers — use getTodaysParcelsWithPhone
  * on the handouts page where staff need phone-based search.
  */
-// eslint-disable-next-line @typescript-eslint/no-unused-vars
 export const getTodaysParcels = protectedAgreementReadAction(async (): Promise<FoodParcel[]> => {
     try {
         return await queryTodaysParcels();
@@ -334,7 +333,6 @@ export const getTodaysParcels = protectedAgreementReadAction(async (): Promise<F
  * Requires a locationId so phone numbers are never sent for other locations.
  */
 export const getTodaysParcelsWithPhone = protectedAgreementReadAction(
-    // eslint-disable-next-line @typescript-eslint/no-unused-vars
     async (_session, locationId: string): Promise<FoodParcel[]> => {
         try {
             const parcels = await queryTodaysParcels(locationId);

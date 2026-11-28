@@ -14,7 +14,7 @@
         "db:migrate": "pnpm drizzle-kit migrate",
         "format-check": "prettier --check .",
         "format": "prettier --write .",
-        "lint": "eslint app components",
+        "lint": "eslint app components --max-warnings 0",
         "preview:production": "docker compose -f docker-compose.local.yml up --build",
         "security:check": "node scripts/validate-server-actions.mjs",
         "security:check-api": "node scripts/validate-api-routes.mjs",

@@ -24,6 +24,7 @@ import {
     getRescheduleErrorMessage,
     isAgreementRequiredCode,
 } from "@/app/utils/schedule/reschedule-errors";
+import { useGoToAgreement } from "@/app/utils/auth/use-go-to-agreement";
 
 interface RescheduleInlineProps {
     parcelId: string;
@@ -41,6 +42,7 @@ export default function RescheduleInline({
     onSuccess,
 }: RescheduleInlineProps) {
     const t = useTranslations("issues") as TranslationFunction;
+    const goToAgreement = useGoToAgreement();
 
     const [selectedDate, setSelectedDate] = useState<Date | null>(null);
     // The time the user picked (null if they cleared it); undefined means the
@@ -151,7 +153,7 @@ export default function RescheduleInline({
                 onSuccess();
             } else {
                 if (result.errorCode && isAgreementRequiredCode(result.errorCode)) {
-                    window.location.href = "/agreement";
+                    goToAgreement();
                     return;
                 }
                 setError(getRescheduleErrorMessage(t, result.errorCode, result.error));
