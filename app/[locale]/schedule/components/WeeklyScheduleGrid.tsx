@@ -44,7 +44,7 @@ import {
     toStockholmTime,
     formatTime,
     generateTimeSlotsBetween,
-    minutesToHHmm,
+    hhmmToMinutes,
 } from "@/app/utils/date-utils";
 import { isDateAvailable, getAvailableTimeRange } from "@/app/utils/schedule/location-availability";
 import {
@@ -96,6 +96,31 @@ export function generateDaySpecificTimeSlots(
 
     // Generate slots using shared utility. Weekly grid accepts starts < closing time
     return generateTimeSlotsBetween(earliestTime, latestTime, slotDurationMinutes, false);
+}
+
+/**
+ * The grid row a parcel starting at pickupMinutes (from midnight) belongs to:
+ * the latest row that starts at or before it and hasn't ended. Rows are
+ * counted from each day's opening time, so a minutes-only rounding (10:30 with
+ * 45-minute slots → 10:00) can name a row that doesn't exist. Null when no row
+ * covers the time; outside-hours parcels are listed separately.
+ */
+export function findSlotRow(
+    timeSlots: string[],
+    pickupMinutes: number,
+    slotDuration: number,
+): string | null {
+    let row: string | null = null;
+    let rowStart = -Infinity;
+    for (const slot of timeSlots) {
+        const start = hhmmToMinutes(slot);
+        if (start === null || start > pickupMinutes || start <= rowStart) continue;
+        if (pickupMinutes < start + slotDuration) {
+            row = slot;
+            rowStart = start;
+        }
+    }
+    return row;
 }
 
 interface WeeklyScheduleGridProps {
@@ -530,29 +555,21 @@ export default function WeeklyScheduleGrid({
             }
             newParcelCountByDate[dateKey]++;
 
-            // Round to the nearest slot based on slot duration
+            // Prefer the rows of the parcel's own day: other days may open at other times
+            const allRows = filteredTimeSlots || [];
+            const dayRows = allRows.filter(slot => !unavailableTimeSlots[dateKey]?.includes(slot));
             const pickupTime = toStockholmTime(parcel.pickupEarliestTime);
-
-            const hours = pickupTime.getHours();
-            const minutes = pickupTime.getMinutes();
-
-            // Round down to the nearest slotDuration
-            const slotIndex = Math.floor(minutes / slotDuration);
-            const slotMinutes = slotIndex * slotDuration;
-            const timeSlot = minutesToHHmm(hours * 60 + slotMinutes);
-
-            // Add parcel to corresponding slot
-            if (newParcelsBySlot[dateKey] && !newParcelsBySlot[dateKey][timeSlot]) {
-                newParcelsBySlot[dateKey][timeSlot] = [];
-            }
-
-            if (newParcelsBySlot[dateKey] && newParcelsBySlot[dateKey][timeSlot]) {
+            const pickupMinutes = pickupTime.getHours() * 60 + pickupTime.getMinutes();
+            const timeSlot =
+                findSlotRow(dayRows, pickupMinutes, slotDuration) ??
+                findSlotRow(allRows, pickupMinutes, slotDuration);
+            if (timeSlot && newParcelsBySlot[dateKey]) {
                 newParcelsBySlot[dateKey][timeSlot].push(parcel);
             }
         });
 
         return { parcelsBySlot: newParcelsBySlot, parcelCountByDate: newParcelCountByDate };
-    }, [foodParcels, weekDates, filteredTimeSlots, slotDuration]);
+    }, [foodParcels, weekDates, filteredTimeSlots, unavailableTimeSlots, slotDuration]);
 
     // Setup DnD sensors
     const sensors = useSensors(
