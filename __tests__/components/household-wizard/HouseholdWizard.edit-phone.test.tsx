@@ -69,7 +69,7 @@ describe("HouseholdWizard in edit mode", () => {
         checkHouseholdDuplicates.mockReset().mockResolvedValue({ success: true, data: null });
     });
 
-    it("leaves the first step when the phone number is unchanged", async () => {
+    it("opens the second step when nothing on the first was changed", async () => {
         const { rerender } = render(wizard(true));
         rerender(wizard(false, household));
         // Give the form's 300 ms debounce time to settle, as when a user reads the page
