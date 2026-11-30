@@ -116,6 +116,14 @@ import {
     PickupLocation,
 } from "@/app/[locale]/households/enroll/types";
 
+// The database stores +46701234567, while the form and its validation use the local
+// part (701234567)
+function withoutPhonePrefix<T extends FormData | undefined>(data: T): T {
+    if (!data) return data;
+    const phone_number = stripSwedishPrefix(data.household.phone_number);
+    return { ...data, household: { ...data.household, phone_number } };
+}
+
 const VERIFICATION_QUESTIONS_ENDPOINT = "/api/admin/verification-questions";
 
 function activeVerificationQuestions(questions: VerificationQuestion[]): VerificationQuestion[] {
@@ -243,7 +251,7 @@ export function HouseholdWizard({
 
     // Initialize form data, either from props or with default empty values
     const [formData, setFormData] = useState<FormData>(
-        initialData || {
+        withoutPhonePrefix(initialData) || {
             household: {
                 first_name: "",
                 last_name: "",
@@ -268,7 +276,7 @@ export function HouseholdWizard({
     if (initialData !== syncedInitialData) {
         setSyncedInitialData(initialData);
         if (initialData) {
-            setFormData(initialData);
+            setFormData(withoutPhonePrefix(initialData));
         }
     }
 
