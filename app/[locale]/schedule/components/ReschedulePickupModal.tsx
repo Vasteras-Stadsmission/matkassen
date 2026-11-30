@@ -27,6 +27,7 @@ import {
     getRescheduleErrorMessage,
     isAgreementRequiredCode,
 } from "@/app/utils/schedule/reschedule-errors";
+import { useGoToAgreement } from "@/app/utils/auth/use-go-to-agreement";
 
 interface ReschedulePickupModalProps {
     opened: boolean;
@@ -45,6 +46,7 @@ export default function ReschedulePickupModal({
 }: ReschedulePickupModalProps) {
     // Use a proper type for translations to suppress TypeScript errors
     const t = useTranslations("schedule") as TranslationFunction;
+    const goToAgreement = useGoToAgreement();
 
     // State for the form
     const [selectedDate, setSelectedDate] = useState<Date | null>(null);
@@ -151,7 +153,7 @@ export default function ReschedulePickupModal({
                 onClose();
             } else {
                 if (result.errorCode && isAgreementRequiredCode(result.errorCode)) {
-                    window.location.href = "/agreement";
+                    goToAgreement();
                     return;
                 }
                 setError(getRescheduleErrorMessage(t, result.errorCode, result.error));

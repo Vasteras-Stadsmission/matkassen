@@ -54,6 +54,7 @@ import {
 import { useTranslations } from "next-intl";
 import { TranslationFunction } from "../../types";
 import { getDailyCapacityState } from "@/app/utils/capacity/daily-capacity";
+import { useGoToAgreement } from "@/app/utils/auth/use-go-to-agreement";
 
 // Type for time gaps
 interface TimeGap {
@@ -149,6 +150,7 @@ export default function WeeklyScheduleGrid({
     onSelectedDateAvailabilityChange,
 }: WeeklyScheduleGridProps) {
     const t = useTranslations("schedule") as TranslationFunction;
+    const goToAgreement = useGoToAgreement();
 
     // State to store the location's slot duration
     const [slotDuration, setSlotDuration] = useState<number>(15); // Default to 15 minutes
@@ -770,7 +772,7 @@ export default function WeeklyScheduleGrid({
                 onParcelRescheduled();
             } else {
                 if (result.errorCode && isAgreementRequiredCode(result.errorCode)) {
-                    window.location.href = "/agreement";
+                    goToAgreement();
                     return;
                 }
 

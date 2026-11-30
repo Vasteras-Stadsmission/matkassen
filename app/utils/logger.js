@@ -53,7 +53,6 @@ if (isServer) {
         // Development: use pino-pretty via transport with sync mode
         // Use eval to prevent webpack from bundling pino-pretty in client builds
         const prettyModule = "pino-pretty";
-        // eslint-disable-next-line no-eval
         const pretty = eval("require")(prettyModule)({
             colorize: true,
             translateTime: "HH:MM:ss",
