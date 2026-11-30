@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
 import type { FormData } from "@/app/[locale]/households/enroll/types";
 
@@ -19,7 +19,9 @@ vi.mock("@/app/[locale]/households/enroll/client-actions", () => ({
     getPickupLocationsAction: async () => [],
     getResponsibleStaffOptionsAction: async () => [],
 }));
-vi.mock("@/app/[locale]/households/enroll/components/MembersForm", () => ({ default: () => null }));
+vi.mock("@/app/[locale]/households/enroll/components/MembersForm", () => ({
+    default: () => "members form",
+}));
 vi.mock("@/app/[locale]/households/enroll/components/PreferencesForm", () => ({
     default: () => null,
 }));
@@ -75,8 +77,7 @@ describe("HouseholdWizard in edit mode", () => {
 
         fireEvent.click(screen.getByText("navigation.next"));
 
-        await waitFor(() => expect(checkHouseholdDuplicates).toHaveBeenCalled());
-        expect(screen.queryByText("validation.swedishNumbersOnly")).toBeNull();
+        expect(await screen.findByText("members form")).toBeTruthy();
         expect(checkHouseholdDuplicates.mock.calls[0][0].phoneNumber).toBe("701740605");
     });
 });
