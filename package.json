@@ -95,7 +95,7 @@
         "eslint": "^9.39.2",
         "eslint-config-next": "16.4.6",
         "happy-dom": "^21.0.4",
-        "jsdom": "^29.1.1",
+        "jsdom": "^31.0.1",
         "postcss": "^8.5.26",
         "postcss-preset-mantine": "^1.18.0",
         "postcss-simple-vars": "^7.0.1",
