@@ -795,6 +795,7 @@
             "firstNameInvalidCharacters": "Förnamnet innehåller ogiltiga tecken",
             "lastNameInvalidCharacters": "Efternamnet innehåller ogiltiga tecken",
             "phoneNumberFormat": "Ange ett giltigt mobilnummer (9-10 siffror)",
+            "swedishNumbersOnly": "Endast svenska telefonnummer (+46) stöds",
             "phoneDuplicate": "Detta telefonnummer är redan registrerat till ett annat hushåll",
             "phoneDuplicateWithInfo": "Detta telefonnummer tillhör: {name} - {phone} (ID: {id})",
             "pickupLocation": "Välj en hämtplats",
