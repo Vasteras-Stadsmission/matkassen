@@ -271,12 +271,15 @@ export function HouseholdWizard({
         },
     );
 
-    // Update form data if initialData changes (e.g. when data finishes loading in edit mode)
+    // Fill the form when the data finishes loading in edit mode. After that, initialData
+    // changes only when a comment is added or deleted, which must keep unsaved edits
     const [syncedInitialData, setSyncedInitialData] = useState(initialData);
     if (initialData !== syncedInitialData) {
         setSyncedInitialData(initialData);
-        if (initialData) {
+        if (initialData && !syncedInitialData) {
             setFormData(withoutPhonePrefix(initialData));
+        } else if (initialData) {
+            setFormData(prev => ({ ...prev, comments: initialData.comments }));
         }
     }
 

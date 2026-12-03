@@ -795,6 +795,7 @@
             "firstNameInvalidCharacters": "First name contains invalid characters",
             "lastNameInvalidCharacters": "Last name contains invalid characters",
             "phoneNumberFormat": "Enter a valid mobile number (9-10 digits)",
+            "swedishNumbersOnly": "Only Swedish phone numbers (+46) are supported",
             "phoneDuplicate": "This phone number is already registered to another household",
             "phoneDuplicateWithInfo": "This phone number belongs to: {name} - {phone} (ID: {id})",
             "pickupLocation": "Select a pickup location",
