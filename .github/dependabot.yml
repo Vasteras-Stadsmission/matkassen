@@ -42,6 +42,13 @@ updates:
       directory: "/"
       schedule:
           interval: "monthly"
+      # A PostgreSQL major needs a new volume, a matching backup client and the
+      # "PostgreSQL major upgrade" workflow, so a one-line image bump cannot
+      # work. Majors are planned by hand (docs/deployment-guide.md).
+      ignore:
+          - dependency-name: "postgres"
+            update-types:
+                - "version-update:semver-major"
 
     # npm: large dependency tree. Handle updates in two paths so easier
     # bumps are reviewed together and risky ones get focused review:

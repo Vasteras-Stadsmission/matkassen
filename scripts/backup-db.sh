@@ -259,7 +259,7 @@ fi
 # actually restorable, not just parseable. This replaces the documented
 # quarterly manual drill.
 #
-# Same-instance caveat: the scratch DB shares postgres_data, WAL, and
+# Same-instance caveat: the scratch DB shares the db volume, WAL, and
 # checkpoint pressure with prod. For matkassen's data size this is
 # immaterial, but note that this is NOT a cross-host disaster-recovery
 # drill — if the whole host is lost, you still need to restore onto a
