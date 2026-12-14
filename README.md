@@ -59,7 +59,7 @@ Both are required. The OAuth App authenticates users, while the GitHub App check
 
 ### Prerequisites
 
-- Node.js 20 and [pnpm](https://pnpm.io/)
+- Node.js (version in `.nvmrc`) and [pnpm](https://pnpm.io/) via corepack: `npm install -g corepack && corepack enable` (Node 25+ no longer bundles it)
 - Docker (for PostgreSQL and full-stack preview)
 - GitHub OAuth credentials for local authentication
 
