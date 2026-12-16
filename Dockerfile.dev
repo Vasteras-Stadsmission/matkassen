@@ -1,8 +1,9 @@
 # This Dockerfile is used for development purposes, i.e. in combination with `docker-compose.dev.yml`
 
-FROM node:24.22.1-alpine3.23
+FROM node:26.15.0-alpine3.24
 
-RUN corepack enable
+# Node 25+ no longer bundles corepack, so install it from npm.
+RUN npm install -g corepack@0.37.0 && corepack enable
 
 WORKDIR /app
 
