@@ -42,9 +42,10 @@ services:
             driver: journald
 
     db:
-        # Using specific PostgreSQL version for reproducible builds
-        # Keep on the latest PostgreSQL 17 minor release for security and bug fixes
-        image: postgres:17.11
+        # Pinned minor release. A new minor reaches the servers through the
+        # "PostgreSQL image update" workflow, a new major through "PostgreSQL major
+        # upgrade" (docs/deployment-guide.md); routine deploys never restart it.
+        image: postgres:19.0
         restart: always
         environment:
             POSTGRES_USER: ${POSTGRES_USER}
@@ -53,7 +54,11 @@ services:
         ports:
             - "127.0.0.1:5432:5432"
         volumes:
-            - postgres_data:/var/lib/postgresql/data
+            # 18+ images keep data in /var/lib/postgresql/<major>/docker and refuse
+            # to start on a mount at the old /var/lib/postgresql/data. One volume per
+            # major: an upgrade restores into the new one and leaves the old one as
+            # the way back (docs/deployment-guide.md, "PostgreSQL Major Upgrades").
+            - postgres19_data:/var/lib/postgresql
         networks:
             - my_network
         healthcheck:
@@ -68,7 +73,7 @@ services:
                 max-file: "3"
 
 volumes:
-    postgres_data:
+    postgres19_data:
 
 networks:
     my_network:

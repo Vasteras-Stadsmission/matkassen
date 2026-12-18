@@ -195,7 +195,7 @@ DATA_MAJOR=$(sudo docker compose exec -T db bash -c 'cat "$PGDATA/PG_VERSION"' |
 [[ "$TARGET_MAJOR" =~ ^[0-9]+$ ]] && [[ "$TARGET_VERSION" =~ ^[0-9]+\.[0-9]+$ ]] \
     || fail "$TARGET_IMAGE does not look like an official PostgreSQL image."
 [ "$TARGET_MAJOR" = "$DATA_MAJOR" ] \
-    || fail "Refusing a major version change ($DATA_MAJOR -> $TARGET_MAJOR); that needs pg_upgrade or dump/restore as a planned migration."
+    || fail "Refusing a major version change ($DATA_MAJOR -> $TARGET_MAJOR); run scripts/postgres-major-upgrade.sh instead."
 [ "$(image_env "$TARGET_IMAGE" PGDATA)" = "$(image_env "$RUNNING_IMAGE_ID" PGDATA)" ] \
     || fail "The target image keeps its data in a different directory."
 

@@ -137,8 +137,8 @@ seconds, during which web requests fail. Staging keeps no backups by policy.
 
 Before any downtime the script refuses when:
 
-- the image is another PostgreSQL major version (that needs `pg_upgrade` or
-  dump/restore and is planned as its own migration);
+- the image is another PostgreSQL major version (see
+  [PostgreSQL Major Upgrades](#postgresql-major-upgrades));
 - anything other than the image would change: the `db` service definition
   (compared via Compose's configuration hash), the volume and network it
   resolves to, or anything else in Compose's dry-run plan;
@@ -168,6 +168,65 @@ A restart can interrupt an SMS being sent. Such rows stay in `sending`:
 pickup reminders and "parcels ended" messages are recovered automatically after
 10 minutes, but enrollment and cancellation messages wait for manual review
 (`recoverStaleSendingRecords` in `app/utils/sms/sms-service.ts`).
+
+### PostgreSQL Major Upgrades
+
+A new major version cannot read the old data directory, so it is a planned
+migration, not an image update. Since PostgreSQL 18 the official image also
+keeps its data in `/var/lib/postgresql/<major>/docker` and refuses to start on
+a mount at the old `/var/lib/postgresql/data`, so the `db` volume is mounted at
+`/var/lib/postgresql`. Each major gets its own volume (`postgres19_data`): the
+upgrade restores into the new one and leaves the old one's data as it was, the
+way back.
+
+The backup image's `pg_dump` must be the server's major, since it refuses newer
+servers, so `Dockerfile.db-backup` moves with the image. The newer client dumps
+and validates against the older server too, which is what runs between the
+deploy and the upgrade.
+
+1. Merge the change of the `db` image, its volume and the backup client. The
+   deploy leaves PostgreSQL alone, warns "PostgreSQL image not applied", and
+   creates the new volume empty. Until step 2 is done, nothing may recreate the
+   `db` container from `docker-compose.yml`: not **Initial deploy**, not
+   `docker compose down` and `up`. Either would start web on the empty volume.
+2. Outside food-parcel handout hours, and away from the 02:00 backup, run the
+   **PostgreSQL major upgrade** workflow from the Actions tab. It runs
+   `scripts/postgres-major-upgrade.sh` on staging, then waits for production
+   approval. On a host already on the new major the script only checks it
+   (on production with a backup), so running the workflow again lets
+   production follow a staging-only run.
+
+Before any downtime the script refuses unless `docker-compose.yml` names a
+higher major on an unused, empty volume, and the old cluster has neither
+another database nor `ALTER SYSTEM` settings, which the copy would leave
+behind. On production it also requires a backup service whose `pg_dump` can
+read the new major, then takes a validated backup. It stops web and the backup
+service, recreates `db` on the new image and volume, starts the old image on
+the old volume beside it as `matkassen-postgres-old`, and copies the roles and
+the database with the new major's `pg_dumpall`, `pg_dump` and `pg_restore`. Web
+starts again only when row counts, schema objects, roles and grants match
+between the two clusters; on production a backup of the new cluster follows.
+Web is down for a minute or two with the current data. Interrupted SMS sends
+recover as described under [PostgreSQL Image Updates](#postgresql-image-updates).
+
+The run continues on the host if the SSH session or the workflow goes away; its
+output is in `/var/tmp/matkassen-postgres-major-upgrade.log`. If it fails before
+web starts on the new major, it starts the old image on the old volume again by
+itself, since nothing has written to the new cluster yet, and leaves the partial
+copy in the new volume. During the copy neither web nor the new cluster restarts
+on its own, so after a reboot mid-upgrade both stay down: go back with the
+command the log printed when web stopped. Remove that volume before the next attempt, and revert
+the change if that attempt is not soon, so that `docker-compose.yml` matches
+what runs. If web started on the new major and then fails, the script prints
+the command that goes back; that loses what web wrote on the new major. Once
+the new major has run for a while, remove the old volume and the rollback image
+`matkassen-postgres-rollback:<old major>` with the command the script prints at
+the end.
+
+Local development uses the new volume as well, so the next `docker compose up`
+starts an empty database: run `pnpm run db:migrate` and
+`ALLOW_TEST_SEED=1 ENV_NAME=local pnpm run seed:test-data`. The old local data
+stays in the `matkassen_postgres_data` volume until you remove it.
 
 ### SSH Host Identity Pinning
 

@@ -72,7 +72,7 @@ services:
             start_period: 40s
 
     db:
-        image: postgres:17.11
+        image: postgres:19.0
         restart: always
         environment:
             POSTGRES_USER: ${POSTGRES_USER}
@@ -81,7 +81,7 @@ services:
         ports:
             - "5440:5432"
         volumes:
-            - postgres_data:/var/lib/postgresql/data
+            - postgres19_data:/var/lib/postgresql
         networks:
             - app_network
         healthcheck:
@@ -92,7 +92,7 @@ services:
             start_period: 30s
 
 volumes:
-    postgres_data:
+    postgres19_data:
 
 networks:
     app_network:

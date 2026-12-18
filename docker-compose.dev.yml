@@ -30,7 +30,7 @@ services:
             - HELLO_SMS_TEST_MODE=true # Development mode - test SMS only
 
     db:
-        image: postgres:17.11
+        image: postgres:19.0
         restart: always
         environment:
             POSTGRES_USER: ${POSTGRES_USER}
@@ -39,12 +39,12 @@ services:
         ports:
             - "5440:5432" # 5440 on the host: 5432-5434 are taken by other local databases and SSH tunnels
         volumes:
-            - postgres_data:/var/lib/postgresql/data
+            - postgres19_data:/var/lib/postgresql
         networks:
             - my_network
 
 volumes:
-    postgres_data:
+    postgres19_data:
 
 networks:
     my_network:

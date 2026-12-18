@@ -153,7 +153,7 @@ echo "✅ PostgreSQL is healthy and will not be included in Compose replacement.
 # Say so on every deploy until it has been applied.
 RUNNING_DB_IMAGE=$(sudo docker inspect --format '{{.Config.Image}}' "$DB_CONTAINER_BEFORE")
 if CONFIGURED_DB_IMAGE=$(sudo docker compose config --images db) && [ "$CONFIGURED_DB_IMAGE" != "$RUNNING_DB_IMAGE" ]; then
-  echo "::warning title=PostgreSQL image not applied::PostgreSQL runs $RUNNING_DB_IMAGE but docker-compose.yml specifies $CONFIGURED_DB_IMAGE. Routine deploys leave PostgreSQL untouched; run the 'PostgreSQL image update' workflow at a quiet time (docs/deployment-guide.md)."
+  echo "::warning title=PostgreSQL image not applied::PostgreSQL runs $RUNNING_DB_IMAGE but docker-compose.yml specifies $CONFIGURED_DB_IMAGE. Routine deploys leave PostgreSQL untouched; run the 'PostgreSQL image update' workflow, or 'PostgreSQL major upgrade' for a new major, at a quiet time (docs/deployment-guide.md)."
 fi
 
 # Validate this production backup prerequisite before replacing any application
