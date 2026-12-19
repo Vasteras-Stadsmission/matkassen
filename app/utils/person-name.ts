@@ -3,8 +3,7 @@ const DISALLOWED_NAME_CHARACTERS = /[\p{Cc}\p{Cf}]/u;
 const SUSPICIOUS_NAME_CONTENT = /\p{N}/u;
 
 export type PersonNameNormalizationResult =
-    | { success: true; value: string }
-    | { success: false; reason: "empty" | "invalid_characters" };
+    { success: true; value: string } | { success: false; reason: "empty" | "invalid_characters" };
 
 export function normalizePersonName(value: string): PersonNameNormalizationResult {
     const normalized = normalizePersonNameForDisplay(value);

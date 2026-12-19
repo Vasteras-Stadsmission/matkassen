@@ -12,11 +12,7 @@ export function resetSmsCounter() {
 }
 
 type SmsIntent =
-    | "pickup_reminder"
-    | "pickup_updated"
-    | "pickup_cancelled"
-    | "enrolment"
-    | "food_parcels_ended";
+    "pickup_reminder" | "pickup_updated" | "pickup_cancelled" | "enrolment" | "food_parcels_ended";
 type SmsStatus = "queued" | "sending" | "sent" | "retrying" | "failed" | "cancelled";
 
 /**
