@@ -109,13 +109,7 @@ export async function createTestLocationWithCustomSchedule(
         endDate: string;
         days: Array<{
             weekday:
-                | "monday"
-                | "tuesday"
-                | "wednesday"
-                | "thursday"
-                | "friday"
-                | "saturday"
-                | "sunday";
+                "monday" | "tuesday" | "wednesday" | "thursday" | "friday" | "saturday" | "sunday";
             is_open: boolean;
             opening_time?: string;
             closing_time?: string;

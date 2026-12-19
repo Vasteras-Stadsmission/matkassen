@@ -90,28 +90,26 @@ const optionLists = [
     ["DietaryRestriction", "DietaryRestrictions"],
     ["PetSpecies", "PetSpecies"],
     ["AdditionalNeed", "AdditionalNeeds"],
-].flatMap(
-    ([one, many]): Array<[string, () => Promise<unknown>]> => [
-        [`list${many}`, async () => (await optionsActions())[`list${many}` as "listPetSpecies"]()],
-        [
-            `update${one}`,
-            async () =>
-                (await optionsActions())[`update${one}` as "updatePetSpecies"]("o1", { name: "x" }),
-        ],
-        [
-            `set${one}ActiveStatus`,
-            async () =>
-                (await optionsActions())[`set${one}ActiveStatus` as "setPetSpeciesActiveStatus"](
-                    "o1",
-                    false,
-                ),
-        ],
-        [
-            `delete${one}`,
-            async () => (await optionsActions())[`delete${one}` as "deletePetSpecies"]("o1"),
-        ],
+].flatMap(([one, many]): Array<[string, () => Promise<unknown>]> => [
+    [`list${many}`, async () => (await optionsActions())[`list${many}` as "listPetSpecies"]()],
+    [
+        `update${one}`,
+        async () =>
+            (await optionsActions())[`update${one}` as "updatePetSpecies"]("o1", { name: "x" }),
     ],
-);
+    [
+        `set${one}ActiveStatus`,
+        async () =>
+            (await optionsActions())[`set${one}ActiveStatus` as "setPetSpeciesActiveStatus"](
+                "o1",
+                false,
+            ),
+    ],
+    [
+        `delete${one}`,
+        async () => (await optionsActions())[`delete${one}` as "deletePetSpecies"]("o1"),
+    ],
+]);
 mutations.push(...optionLists);
 
 const reads: Array<[string, () => Promise<unknown>]> = [

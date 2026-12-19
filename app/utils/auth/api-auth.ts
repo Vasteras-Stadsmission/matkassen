@@ -15,8 +15,7 @@ import { logger, logError } from "@/app/utils/logger";
  * non-null assertions on both fields.
  */
 export type AuthResult =
-    | { success: true; session: Session }
-    | { success: false; response: NextResponse };
+    { success: true; session: Session } | { success: false; response: NextResponse };
 
 interface RateLimitConfig {
     maxRequests: number;
