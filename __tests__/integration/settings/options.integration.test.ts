@@ -185,6 +185,34 @@ describe("Settings options actions - integration", () => {
         }
     });
 
+    it("blocks delete when a household links the option after the usage check", async () => {
+        const db = await getTestDb();
+        const option = await createRestrictionViaAction(uniqueOptionName("raced"));
+        const household = await createTestHousehold();
+
+        // Link the option right before the delete runs, so the usage check passes
+        // and the foreign key rejects the delete.
+        const realDelete = db.delete.bind(db);
+        const deleteSpy = vi.spyOn(db, "delete").mockImplementationOnce(table => {
+            const query = realDelete(table);
+            const runQuery = query.then.bind(query);
+            query.then = (onFulfilled, onRejected) =>
+                db
+                    .insert(householdDietaryRestrictions)
+                    .values({ household_id: household.id, dietary_restriction_id: option.id })
+                    .then(() => runQuery(onFulfilled, onRejected));
+            return query;
+        });
+
+        const deleted = await deleteDietaryRestriction(option.id);
+        deleteSpy.mockRestore();
+
+        expect(deleted.success).toBe(false);
+        if (!deleted.success) {
+            expect(deleted.error.code).toBe("OPTION_IN_USE");
+        }
+    });
+
     it("allows pruning options linked only to anonymized households", async () => {
         const db = await getTestDb();
         const option = await createRestrictionViaAction(uniqueOptionName("anonymized-only"));
