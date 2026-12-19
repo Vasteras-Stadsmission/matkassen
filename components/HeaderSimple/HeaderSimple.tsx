@@ -37,8 +37,10 @@ const HOME_LINK = "/";
 
 /**
  * The nav link to highlight for a path: the home link on "/", else an exact
- * match, else the longest link the path starts with (so /households/enroll
- * highlights /households), else none.
+ * match, else the longest link that is a parent path of it (so
+ * /households/enroll highlights /households), else none. A parent matches
+ * only paths that start with "link/", so the issues link "/" matches none of
+ * them and /settings/* highlights nothing.
  */
 export function getActiveLink(pathname: string, links: { link: string }[]): string {
     if (!pathname) return "";
@@ -48,7 +50,7 @@ export function getActiveLink(pathname: string, links: { link: string }[]): stri
     if (exactMatch) return exactMatch.link;
 
     const matchingLinks = links
-        .filter(link => pathname.startsWith(link.link))
+        .filter(link => pathname.startsWith(`${link.link}/`))
         .sort((a, b) => b.link.length - a.link.length);
     return matchingLinks.length > 0 ? matchingLinks[0].link : "";
 }
