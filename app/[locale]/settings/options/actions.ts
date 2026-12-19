@@ -17,6 +17,7 @@ import { eq, asc, and, isNull, isNotNull, inArray } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { routing } from "@/app/i18n/routing";
 import { logError } from "@/app/utils/logger";
+import { isDeleteBlockedByForeignKey } from "@/app/db/postgres-error-codes";
 
 /**
  * Revalidates the settings/options page for all supported locales.
@@ -401,7 +402,7 @@ export const deleteDietaryRestriction = protectedAdminAgreementAction(
             revalidateOptionsPage();
             return success(undefined);
         } catch (error: unknown) {
-            if (error instanceof Error && "code" in error && error.code === "23503") {
+            if (isDeleteBlockedByForeignKey(error)) {
                 return failure({
                     code: "OPTION_IN_USE",
                     message: "Cannot delete dietary restriction that is in use by households",
@@ -625,7 +626,7 @@ export const deletePetSpecies = protectedAdminAgreementAction(
             revalidateOptionsPage();
             return success(undefined);
         } catch (error: unknown) {
-            if (error instanceof Error && "code" in error && error.code === "23503") {
+            if (isDeleteBlockedByForeignKey(error)) {
                 return failure({
                     code: "OPTION_IN_USE",
                     message: "Cannot delete pet type that is in use by households",
@@ -849,7 +850,7 @@ export const deleteAdditionalNeed = protectedAdminAgreementAction(
             revalidateOptionsPage();
             return success(undefined);
         } catch (error: unknown) {
-            if (error instanceof Error && "code" in error && error.code === "23503") {
+            if (isDeleteBlockedByForeignKey(error)) {
                 return failure({
                     code: "OPTION_IN_USE",
                     message: "Cannot delete additional need that is in use by households",
