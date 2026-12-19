@@ -16,8 +16,16 @@ import {
     Button,
     Alert,
 } from "@mantine/core";
+import { notifications } from "@mantine/notifications";
 import { IconMapPin, IconPackage, IconCalendarDue, IconCalendar } from "@tabler/icons-react";
-import { getPickupLocations, getTodaysParcels, getParcelById } from "../actions";
+import {
+    getPickupLocations,
+    getTodaysParcels,
+    getParcelById,
+    getUpcomingHandouts,
+} from "../actions";
+import type { UpcomingHandout } from "@/app/utils/schedule/upcoming-handouts";
+import { UpcomingHandouts } from "./UpcomingHandouts";
 import { createLocationSlug } from "../utils/location-slugs";
 import { NoUpcomingScheduleBadge } from "./NoUpcomingScheduleBadge";
 import { WelcomeBanner } from "./WelcomeBanner";
@@ -29,6 +37,8 @@ interface LocationSummary {
     location: PickupLocation;
     todayParcelCount: number;
     todayCompletedCount: number;
+    /** Undefined when the look-ahead couldn't be loaded */
+    upcoming: UpcomingHandout[] | undefined;
     slug: string;
 }
 
@@ -65,18 +75,18 @@ export function ScheduleHubPage({ testMode: isTestMode, userRole }: ScheduleHubP
                             return;
                         }
                     }
-                    // If we can't find the parcel or location, remove the parcel param and continue
-                    router.replace("/schedule");
                 } catch {
-                    // Remove the parcel param and continue with normal hub view
-                    router.replace("/schedule");
+                    // Handled below like a parcel that doesn't exist
                 }
+                // Parcel or location not found (e.g. deleted): say so, then show the hub
+                notifications.show({ message: t("hub.parcelNotFound"), color: "orange" });
+                router.replace("/schedule");
             }
 
             handleParcelDeepLink();
             return;
         }
-    }, [searchParams, router]);
+    }, [searchParams, router, t]);
 
     useEffect(() => {
         async function loadData() {
@@ -84,9 +94,10 @@ export function ScheduleHubPage({ testMode: isTestMode, userRole }: ScheduleHubP
 
             try {
                 // Load locations and today's parcels in parallel
-                const [locationsData, todaysParcels] = await Promise.all([
+                const [locationsData, todaysParcels, upcomingByLocation] = await Promise.all([
                     getPickupLocations(),
                     getTodaysParcels(),
+                    getUpcomingHandouts(),
                 ]);
 
                 // Create summaries for each location
@@ -104,6 +115,7 @@ export function ScheduleHubPage({ testMode: isTestMode, userRole }: ScheduleHubP
                             location,
                             todayParcelCount: locationParcels.length,
                             todayCompletedCount: completedParcels.length,
+                            upcoming: upcomingByLocation[location.id],
                             slug: createLocationSlug(location.name),
                         };
                     },
@@ -225,6 +237,13 @@ export function ScheduleHubPage({ testMode: isTestMode, userRole }: ScheduleHubP
                                                 <NoUpcomingScheduleBadge />
                                             )}
                                         </Group>
+
+                                        <UpcomingHandouts
+                                            handouts={summary.upcoming}
+                                            hasUpcomingSchedule={
+                                                summary.location.hasUpcomingSchedule
+                                            }
+                                        />
                                     </div>
 
                                     <div className={styles.rowActions}>

@@ -3,7 +3,7 @@
 import { db } from "@/app/db/drizzle";
 import { households } from "@/app/db/schema";
 import { and, isNull, sql } from "drizzle-orm";
-import { protectedAdminAction as protectedAgreementAction } from "@/app/utils/auth/protected-action";
+import { protectedAdminAgreementAction } from "@/app/utils/auth/protected-action";
 import { success, failure, type ActionResult } from "@/app/utils/auth/action-result";
 import { logError } from "@/app/utils/logger";
 import { normalizePhoneToE164 } from "@/app/utils/validation/phone-validation";
@@ -31,7 +31,7 @@ export interface DuplicateCheckResult {
  *
  * This is a separate server action file so it can be imported by client components
  */
-export const checkHouseholdDuplicates = protectedAgreementAction(
+export const checkHouseholdDuplicates = protectedAdminAgreementAction(
     async (
         session,
         data: {
@@ -122,7 +122,6 @@ export const checkHouseholdDuplicates = protectedAgreementAction(
         } catch (error) {
             logError("Error checking household duplicates", error, {
                 action: "checkHouseholdDuplicates",
-                data,
             });
             return failure({
                 code: "DATABASE_ERROR",

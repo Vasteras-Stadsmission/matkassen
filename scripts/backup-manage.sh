@@ -26,7 +26,10 @@ case "${1:-}" in
     start)
         echo "Starting database backup service..."
     require_prod
-    $COMPOSE_CMD $COMPOSE_FILES --profile backup up -d db-backup
+    # Compose takes the image tag from .env, which each deploy pins to its
+    # sha-* image. --no-deps keeps a pending PostgreSQL image change in
+    # docker-compose.yml from restarting db (see postgres-image-update.sh).
+    $COMPOSE_CMD $COMPOSE_FILES --profile backup up -d --no-deps db-backup
         echo "Backup service started. It will run nightly at 2:00 AM."
         ;;
 
@@ -50,23 +53,40 @@ case "${1:-}" in
     test)
         echo "Running test backup..."
     require_prod
-    # Ensure the backup image is up-to-date and container recreated
-    $COMPOSE_CMD $COMPOSE_FILES --profile backup up -d --build db-backup
+    # Run the nightly job's script in the running container, with its image,
+    # user and environment. Never recreate the container here.
+    if [ -z "$($COMPOSE_CMD $COMPOSE_FILES --profile backup ps -q --status running db-backup)" ]; then
+        echo "Error: the db-backup container is not running. Start it with: $0 start"
+        exit 1
+    fi
     $COMPOSE_CMD $COMPOSE_FILES --profile backup exec db-backup /usr/local/bin/backup-db.sh
         ;;
 
     config)
         echo "Backup configuration:"
         echo "- ENV_NAME: ${ENV_NAME:-unset}"
-        echo "- BACKUP_RETENTION_DAYS: ${BACKUP_RETENTION_DAYS:-14}"
-        echo "- SWIFT_CONTAINER: ${SWIFT_CONTAINER:-unset}"
-        echo "- SWIFT_PREFIX: ${SWIFT_PREFIX:-backups}"
         echo ""
         echo "Configuration files:"
-        if [ -f ".env" ]; then
-            echo "✓ .env file exists"
+        for f in .env .env.backup; do
+            if [ -f "$f" ]; then
+                echo "✓ $f file exists"
+            else
+                echo "✗ $f file missing"
+            fi
+        done
+        echo ""
+        # The backup settings live in the db-backup container's environment
+        # (.env.backup and docker-compose.backup.yml), not in this shell.
+        # Without || or if, set -e stops here with docker's own error when
+        # Docker or the compose files cannot be read.
+        running=$($COMPOSE_CMD $COMPOSE_FILES --profile backup ps -q --status running db-backup)
+        if [ -n "$running" ]; then
+            $COMPOSE_CMD $COMPOSE_FILES --profile backup exec -T db-backup sh -c '
+                echo "- BACKUP_RETENTION_DAYS: ${BACKUP_RETENTION_DAYS:-unset}"
+                echo "- SWIFT_CONTAINER: ${SWIFT_CONTAINER:-unset}"
+                echo "- SWIFT_PREFIX: ${SWIFT_PREFIX:-unset}"'
         else
-            echo "✗ .env file missing"
+            echo "- (db-backup is not running; start it to see its Swift settings)"
         fi
         ;;
 
@@ -78,7 +98,7 @@ case "${1:-}" in
         echo "  stop   - Stop the backup service"
         echo "  status - Show service status"
         echo "  logs   - Show service logs"
-        echo "  test   - Run a test backup immediately"
+        echo "  test   - Run a backup now in the running service"
         echo "  config - Show backup configuration"
         exit 1
         ;;

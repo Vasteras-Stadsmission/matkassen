@@ -59,7 +59,7 @@ Both are required. The OAuth App authenticates users, while the GitHub App check
 
 ### Prerequisites
 
-- Node.js 20 and [pnpm](https://pnpm.io/)
+- Node.js (version in `.nvmrc`) and [pnpm](https://pnpm.io/) via corepack, which Node 25+ no longer bundles: `npm uninstall -g pnpm yarn; npm install -g corepack && corepack enable` (the uninstall avoids an `EEXIST` error, since corepack provides the `pnpm` and `yarn` commands)
 - Docker (for PostgreSQL and full-stack preview)
 - GitHub OAuth credentials for local authentication
 
@@ -269,7 +269,7 @@ The SMS system is designed for automatic operation, but includes manual triggers
 - SMS health status available via `/api/health` endpoint
 - Docker health checks curl `/api/health` every 30 seconds
 - Logs include detailed SMS processing information
-- Slack notifications for health alerts in production
+- Email alerts via healthchecks.io in production (see the deployment guide, "Alerting")
 
 **Scaling Considerations**:
 
@@ -406,15 +406,15 @@ The system includes automated nightly PostgreSQL backups to Elastx Object Store:
 - **Encryption**: symmetric AES256 GPG, applied before the dump leaves the host
 - **Format**: `matkassen_backup_<timestamp>.dump.gpg` (encrypted PostgreSQL custom-format dump)
 - **Retention**: 14 days via Swift `X-Delete-After`
-- **Validation**: nightly full-restore drill — re-download, decrypt, `pg_restore` into a throwaway `matkassen_nightly_validate` database, sentinel query, drop. A failed restore alerts Slack; there is no separate manual drill cadence
-- **Notifications**: Slack alerts on success/failure
+- **Validation**: nightly full-restore drill — re-download, decrypt, `pg_restore` into a throwaway `matkassen_nightly_validate` database, sentinel query, drop. A failed restore alerts by email via healthchecks.io; there is no separate manual drill cadence
+- **Notifications**: healthchecks.io emails when a run fails or is missing; nothing on success
 
 ### Setup (Production Only)
 
 1. Generate a strong passphrase (`openssl rand -base64 32`) and store it as the `DB_BACKUP_PASSPHRASE` GitHub Secret. Backups cannot be restored without it.
 2. Create Application Credentials in Elastx Dashboard (Identity → Application Credentials).
-3. Add to `.env`: `OS_APPLICATION_CREDENTIAL_ID`, `OS_APPLICATION_CREDENTIAL_SECRET`, `SWIFT_CONTAINER`.
-4. Deploy — `deploy.sh` / `update.sh` writes the passphrase into the host `.env` and `docker-compose.backup.yml` injects it into the backup container.
+3. Store `OS_APPLICATION_CREDENTIAL_ID`, `OS_APPLICATION_CREDENTIAL_SECRET` and `SWIFT_CONTAINER` as GitHub Secrets.
+4. Deploy — `deploy.sh` / `update.sh` writes these secrets into the host `.env.backup`, which only the backup container reads (`docker-compose.backup.yml`). They stay out of `.env` because the web container loads all of it.
 
 ### Management
 

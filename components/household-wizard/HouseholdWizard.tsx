@@ -116,6 +116,14 @@ import {
     PickupLocation,
 } from "@/app/[locale]/households/enroll/types";
 
+// The database stores +46701234567, while the form and its validation use the local
+// part (701234567)
+function withoutPhonePrefix<T extends FormData | undefined>(data: T): T {
+    if (!data) return data;
+    const phone_number = stripSwedishPrefix(data.household.phone_number);
+    return { ...data, household: { ...data.household, phone_number } };
+}
+
 const VERIFICATION_QUESTIONS_ENDPOINT = "/api/admin/verification-questions";
 
 function activeVerificationQuestions(questions: VerificationQuestion[]): VerificationQuestion[] {
@@ -166,9 +174,13 @@ interface HouseholdWizardProps {
     // Title to display at the top (optional, will use default if not provided)
     title?: string | React.ReactNode;
     // Submit function (different for enrollment vs editing)
-    onSubmit?: (
-        data: FormData,
-    ) => Promise<{ success: boolean; error?: string; householdId?: string }>;
+    onSubmit?: (data: FormData) => Promise<{
+        success: boolean;
+        error?: string;
+        householdId?: string;
+        // The submit handler is already navigating away (e.g. to the user agreement)
+        redirecting?: boolean;
+    }>;
     // Optional function to add comments (passed from the parent for edit mode)
     onAddComment?: (comment: string) => Promise<Comment | undefined>;
     // Optional function to delete comments (passed from the parent for edit mode)
@@ -239,7 +251,7 @@ export function HouseholdWizard({
 
     // Initialize form data, either from props or with default empty values
     const [formData, setFormData] = useState<FormData>(
-        initialData || {
+        withoutPhonePrefix(initialData) || {
             household: {
                 first_name: "",
                 last_name: "",
@@ -259,25 +271,24 @@ export function HouseholdWizard({
         },
     );
 
-    // Update form data if initialData changes (e.g. when data finishes loading in edit mode)
-    useEffect(() => {
-        if (initialData) {
-            setFormData(initialData);
+    // Fill the form when the data finishes loading in edit mode. After that, initialData
+    // changes only when a comment is added or deleted, which must keep unsaved edits
+    const [syncedInitialData, setSyncedInitialData] = useState(initialData);
+    if (initialData !== syncedInitialData) {
+        setSyncedInitialData(initialData);
+        if (initialData && !syncedInitialData) {
+            setFormData(withoutPhonePrefix(initialData));
+        } else if (initialData) {
+            setFormData(prev => ({ ...prev, comments: initialData.comments }));
         }
-    }, [initialData]);
+    }
 
-    // Track original phone number for edit mode (to detect changes)
-    // Store stripped version (without +46) to match form values format
-    const originalPhoneRef = useRef<string | null>(null);
-    useEffect(() => {
-        if (
-            mode === "edit" &&
-            initialData?.household?.phone_number &&
-            originalPhoneRef.current === null
-        ) {
-            originalPhoneRef.current = stripSwedishPrefix(initialData.household.phone_number);
-        }
-    }, [mode, initialData]);
+    // Track original phone number for edit mode (to detect changes): the
+    // first one loaded, stripped (without +46) to match form values format
+    const [originalPhone, setOriginalPhone] = useState<string | null>(null);
+    if (mode === "edit" && initialData?.household?.phone_number && originalPhone === null) {
+        setOriginalPhone(stripSwedishPrefix(initialData.household.phone_number));
+    }
 
     // Function to handle navigation between steps with appropriate validation
     const nextStep = async () => {
@@ -441,12 +452,9 @@ export function HouseholdWizard({
 
     // Fetch global verification questions when in create mode
     useEffect(() => {
-        if (mode !== "create") {
-            setVerificationQuestions([]);
-            setHasVerificationQuestions(false);
-            setVerificationQuestionsError(null);
-            return;
-        }
+        // Edit mode has no verification questions; the state starts empty and
+        // a wizard never switches mode
+        if (mode !== "create") return;
 
         // Cancel any in-flight request to prevent race conditions
         if (abortControllerRef.current) {
@@ -542,6 +550,8 @@ export function HouseholdWizard({
         try {
             // Submit data using the provided onSubmit function
             const result = await onSubmit(formData);
+
+            if (result.redirecting) return;
 
             if (result.success) {
                 // Check if we should show the add parcels dialog
@@ -749,9 +759,7 @@ export function HouseholdWizard({
                                     : null
                             }
                             originalPhone={
-                                mode === "edit"
-                                    ? (originalPhoneRef.current ?? undefined)
-                                    : undefined
+                                mode === "edit" ? (originalPhone ?? undefined) : undefined
                             }
                             pickupLocationsData={pickupLocations}
                         />

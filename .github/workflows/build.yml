@@ -20,12 +20,12 @@ jobs:
               uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
             - name: Setup pnpm
-              uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+              uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
             - name: Setup Node.js
-              uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+              uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
               with:
-                  node-version: 24
+                  node-version-file: .nvmrc
                   cache: "pnpm"
 
             - name: Install dependencies
@@ -34,7 +34,7 @@ jobs:
             - name: Validate shell scripts
               run: |
                   echo "Validating shell scripts..."
-                  SCRIPTS=("deploy.sh" "update.sh" "scripts/backup-db.sh" "scripts/backup-restore.sh" "scripts/backup-manage.sh" "scripts/configure-journald.sh" "scripts/setup-vps-aliases.sh")
+                  SCRIPTS=("deploy.sh" "update.sh" "scripts/backup-db.sh" "scripts/backup-restore.sh" "scripts/backup-manage.sh" "scripts/configure-journald.sh" "scripts/setup-vps-aliases.sh" "scripts/release-image-retention.sh" "scripts/postgres-image-update.sh" "scripts/postgres-major-upgrade.sh")
                   for script in "${SCRIPTS[@]}"; do
                       if [ -f "$script" ]; then
                           echo "Checking $script..."
@@ -57,12 +57,12 @@ jobs:
               uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
             - name: Setup pnpm
-              uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+              uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
             - name: Setup Node.js
-              uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+              uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
               with:
-                  node-version: 24
+                  node-version-file: .nvmrc
                   cache: "pnpm"
 
             - name: Install dependencies
@@ -88,12 +88,12 @@ jobs:
               uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
             - name: Setup pnpm
-              uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+              uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
             - name: Setup Node.js
-              uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+              uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
               with:
-                  node-version: 24
+                  node-version-file: .nvmrc
                   cache: "pnpm"
 
             - name: Install dependencies
@@ -121,12 +121,12 @@ jobs:
               uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
             - name: Setup pnpm
-              uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+              uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
             - name: Setup Node.js
-              uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+              uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
               with:
-                  node-version: 24
+                  node-version-file: .nvmrc
                   cache: "pnpm"
 
             - name: Install dependencies
@@ -252,11 +252,11 @@ jobs:
 
             - name: Set up Docker Buildx
               if: steps.changes.outputs.images == 'true'
-              uses: docker/setup-buildx-action@37fe631027851001ddb9b187196cc803df7f5f0e # v4.3.0
+              uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
             - name: Build production application image
               if: steps.changes.outputs.app == 'true'
-              uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7.3.0
+              uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
               with:
                   context: .
                   file: Dockerfile
@@ -275,7 +275,7 @@ jobs:
 
             - name: Build development image
               if: steps.changes.outputs.dev == 'true'
-              uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7.3.0
+              uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
               with:
                   context: .
                   file: Dockerfile.dev
@@ -294,7 +294,7 @@ jobs:
 
             - name: Build database backup image
               if: steps.changes.outputs.backup == 'true'
-              uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7.3.0
+              uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
               with:
                   context: .
                   file: Dockerfile.db-backup
@@ -323,7 +323,7 @@ jobs:
 
             - name: Build nginx development image
               if: steps.changes.outputs.nginx == 'true'
-              uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7.3.0
+              uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
               with:
                   context: ./nginx
                   file: ./nginx/Dockerfile
@@ -355,7 +355,7 @@ jobs:
                   cleanup() {
                       docker rm -fv "$container_name" >/dev/null 2>&1 || true
                       docker volume rm -f "$volume_name" >/dev/null 2>&1 || true
-                      rm -f .env
+                      rm -f .env .env.backup
                   }
                   trap cleanup EXIT
 
@@ -366,11 +366,13 @@ jobs:
                       'NEXT_PUBLIC_BRAND_NAME=CI' \
                       'NEXT_PUBLIC_BASE_URL=http://localhost' \
                       'ENV_NAME=ci' \
+                      > .env
+                  printf '%s\n' \
                       'DB_BACKUP_PASSPHRASE=ci-only-placeholder' \
                       'OS_APPLICATION_CREDENTIAL_ID=ci-only-placeholder' \
                       'OS_APPLICATION_CREDENTIAL_SECRET=ci-only-placeholder' \
                       'SWIFT_CONTAINER=ci-only-placeholder' \
-                      > .env
+                      > .env.backup
 
                   docker compose --env-file .env -f docker-compose.yml config --quiet
                   docker compose --env-file .env -f docker-compose.dev.yml config --quiet

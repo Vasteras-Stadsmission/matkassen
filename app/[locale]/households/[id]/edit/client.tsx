@@ -1,13 +1,17 @@
 "use client";
 
 import { useState, useEffect } from "react";
+import { useTranslations } from "next-intl";
 import { HouseholdWizard } from "@/components/household-wizard/HouseholdWizard";
 import { getHouseholdFormData, updateHousehold } from "./actions";
 import { FormData, Comment } from "../../enroll/types";
 import { addHouseholdComment, deleteHouseholdComment } from "../../actions";
 import { isAgreementRequired } from "@/app/utils/auth/action-result";
+import { useGoToAgreement } from "@/app/utils/auth/use-go-to-agreement";
 
 export default function EditHouseholdClient({ id }: { id: string }) {
+    const t = useTranslations("wizard");
+    const goToAgreement = useGoToAgreement();
     const [initialData, setInitialData] = useState<FormData | undefined>(undefined);
     const [loading, setLoading] = useState(true);
     const [loadError, setLoadError] = useState<string | null>(null);
@@ -23,7 +27,7 @@ export default function EditHouseholdClient({ id }: { id: string }) {
 
                 if (!result.success) {
                     if (isAgreementRequired(result)) {
-                        window.location.href = "/agreement";
+                        goToAgreement();
                         return;
                     }
                     setLoadError(result.error.message);
@@ -43,15 +47,15 @@ export default function EditHouseholdClient({ id }: { id: string }) {
         }
 
         loadHouseholdData();
-    }, [id]);
+    }, [id, goToAgreement]);
 
     const handleSubmit = async (formData: FormData) => {
         try {
             const result = await updateHousehold(id, formData);
             if (!result.success) {
                 if (isAgreementRequired(result)) {
-                    window.location.href = "/agreement";
-                    return { success: false, error: "Agreement required" };
+                    goToAgreement();
+                    return { success: false, redirecting: true };
                 }
                 return {
                     success: false,
@@ -131,8 +135,8 @@ export default function EditHouseholdClient({ id }: { id: string }) {
 
     // Build the title based on the loaded data
     const title = initialData
-        ? `Redigera hushåll: ${initialData.household.first_name} ${initialData.household.last_name}`
-        : "Redigera hushåll";
+        ? `${t("editHousehold")}: ${initialData.household.first_name} ${initialData.household.last_name}`
+        : t("editHousehold");
 
     return (
         <HouseholdWizard
@@ -146,7 +150,7 @@ export default function EditHouseholdClient({ id }: { id: string }) {
             isLoading={loading}
             loadError={loadError}
             submitButtonColor="yellow"
-            submitButtonText="Uppdatera hushåll"
+            submitButtonText={t("updateHousehold")}
         />
     );
 }

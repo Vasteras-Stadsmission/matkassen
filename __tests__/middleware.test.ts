@@ -197,6 +197,33 @@ describe("Middleware API Authentication", () => {
     });
 
     /**
+     * Dev and production both use 'strict-dynamic', so a script Next renders
+     * without the nonce shows up as a CSP violation in dev too, before it can
+     * reach production. Next 15.5 rendered loading.tsx chunk scripts without
+     * it; Next 16 passes the nonce. Dev adds 'unsafe-eval' for hot reloading.
+     */
+    it("keeps 'strict-dynamic' in production and development", async () => {
+        const cspFor = async (nodeEnv: string) => {
+            vi.stubEnv("NODE_ENV", nodeEnv);
+            try {
+                const response = await middleware(
+                    new NextRequest("http://localhost:3000/api/health", { method: "GET" }),
+                );
+                return response.headers.get("Content-Security-Policy")!;
+            } finally {
+                vi.unstubAllEnvs();
+            }
+        };
+
+        expect(await cspFor("production")).toContain(
+            "script-src 'self' 'nonce-mockedNonce' 'strict-dynamic';",
+        );
+        expect(await cspFor("development")).toContain(
+            "script-src 'self' 'nonce-mockedNonce' 'strict-dynamic' 'unsafe-eval';",
+        );
+    });
+
+    /**
      * TEST 6: Regression — /p/<parcel> MUST keep Referrer-Policy: no-referrer
      *
      * These pages contain PII (household name, pickup address) and are reached

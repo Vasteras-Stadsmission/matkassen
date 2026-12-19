@@ -1,9 +1,10 @@
 # syntax=docker/dockerfile:1.7
-FROM node:24.18.0-alpine3.23 AS base
+FROM node:26.15.0-alpine3.24 AS base
 
 LABEL org.opencontainers.image.source=https://github.com/Vasteras-Stadsmission/matkassen
 
-RUN corepack enable
+# Node 25+ no longer bundles corepack, so install it from npm.
+RUN npm install -g corepack@0.37.0 && corepack enable
 
 # Stage 1: Install dependencies
 FROM base AS deps

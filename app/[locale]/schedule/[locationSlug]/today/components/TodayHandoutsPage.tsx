@@ -35,6 +35,7 @@ import {
     IconSearch,
     IconX,
     IconCircleCheck,
+    IconQrcode,
 } from "@tabler/icons-react";
 import { format } from "date-fns";
 import { sv } from "date-fns/locale";
@@ -47,6 +48,7 @@ import {
 } from "../../../actions";
 import { TodaySummaryCard } from "./TodaySummaryCard";
 import { ParcelAdminDialog } from "@/components/ParcelAdminDialog";
+import { QrScannerModal } from "@/components/QrScanner/QrScannerModal";
 import { findLocationBySlug } from "../../../utils/location-slugs";
 import { NoUpcomingScheduleAlert } from "../../../components/NoUpcomingScheduleAlert";
 import { filterParcelsByQuery, sortTodaysParcels } from "../../../utils/parcel-search";
@@ -104,110 +106,108 @@ export function TodayHandoutsPage({ locationSlug }: TodayHandoutsPageProps) {
     const [canPull, setCanPull] = useState(false);
 
     // Modal state
-    const [dialogOpened, { open: openDialog, close: closeDialog }] = useDisclosure(false);
-    const [selectedParcelId, setSelectedParcelId] = useState<string | null>(null);
+    // The URL's parcel parameter (set by QR code scans and row clicks) opens the dialog
+    const selectedParcelId = searchParams.get("parcel");
+    const dialogOpened = selectedParcelId !== null;
 
     // Search state
     const [searchQuery, setSearchQuery] = useState("");
+    const [scannerOpened, { open: openScanner, close: closeScanner }] = useDisclosure(false);
+    const tScanner = useTranslations("qrScanner") as TranslationFunction;
 
     const today = new Date();
 
-    // Handle deep link to specific parcel (like QR code scans)
-    useEffect(() => {
-        const parcelId = searchParams.get("parcel");
-        if (parcelId) {
-            if (selectedParcelId !== parcelId) {
-                setSelectedParcelId(parcelId);
-                openDialog();
-            }
-        } else if (selectedParcelId) {
-            closeDialog();
-            setSelectedParcelId(null);
-        }
-    }, [searchParams, selectedParcelId, openDialog, closeDialog]);
+    // Bumped by loadData to refetch
+    const [reloadCount, setReloadCount] = useState(0);
 
-    // Load data
-    const loadData = useCallback(async () => {
+    // Fetch data. loading starts true and locationError null, so the first
+    // fetch needs no reset; loadData resets them for later fetches.
+    useEffect(() => {
+        async function fetchData() {
+            try {
+                // Load locations first to validate the slug
+                const locationsData = await getPickupLocations();
+
+                // Find the current location by slug
+                const location = findLocationBySlug(locationsData, locationSlug);
+
+                if (!location) {
+                    setLocationError(`Location not found: ${locationSlug}`);
+                    setLoading(false);
+                    return;
+                }
+
+                setCurrentLocation(location);
+
+                // Load today's parcels (with phone numbers for search) and summary stats in parallel
+                const capacityDate = new Date();
+                const capacityDateKey = formatDateToYMD(capacityDate);
+                const [parcelsData, stats, limitsResult] = await Promise.all([
+                    getTodaysParcelsWithPhone(location.id),
+                    getTodaysSummaryStats(location.id),
+                    getEffectiveDailyLimitsForDateRange(location.id, capacityDate, capacityDate)
+                        .then(limits => ({ success: true as const, limits }))
+                        .catch(() => ({ success: false as const })),
+                ]);
+
+                setSummaryStats(stats);
+                setDailyLimit(
+                    limitsResult.success
+                        ? (limitsResult.limits[capacityDateKey] ?? null)
+                        : undefined,
+                );
+
+                // Check if we need to fetch a specific parcel to get its location (but don't add it to the list)
+                const parcelId = searchParams.get("parcel");
+                if (parcelId && !parcelsData.find(p => p.id === parcelId)) {
+                    await getParcelById(parcelId);
+                }
+
+                // Enhance parcels (already scoped to this location by the server action)
+                const enhancedParcels = parcelsData.map((parcel): TodayParcel => {
+                    // Determine status: pickedUp > noShow > upcoming
+                    let status: ParcelDisplayStatus;
+                    if (parcel.isPickedUp) {
+                        status = "pickedUp";
+                    } else if (parcel.noShowAt) {
+                        status = "noShow";
+                    } else {
+                        status = "upcoming";
+                    }
+                    return {
+                        ...parcel,
+                        locationName: location.name,
+                        timeSlot:
+                            format(parcel.pickupEarliestTime, "HH:mm") +
+                            "-" +
+                            format(parcel.pickupLatestTime, "HH:mm"),
+                        status,
+                    };
+                });
+
+                setParcels(sortTodaysParcels(enhancedParcels));
+            } catch {
+                // Error boundary will handle display
+                setLocationError("Failed to load data");
+            } finally {
+                setLoading(false);
+            }
+        }
+
+        fetchData();
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [locationSlug, reloadCount]); // searchParams intentionally excluded - only used for deep link, not a refetch trigger
+
+    const loadData = useCallback(() => {
         setLoading(true);
         setLocationError(null);
-
-        try {
-            // Load locations first to validate the slug
-            const locationsData = await getPickupLocations();
-
-            // Find the current location by slug
-            const location = findLocationBySlug(locationsData, locationSlug);
-
-            if (!location) {
-                setLocationError(`Location not found: ${locationSlug}`);
-                setLoading(false);
-                return;
-            }
-
-            setCurrentLocation(location);
-
-            // Load today's parcels (with phone numbers for search) and summary stats in parallel
-            const capacityDate = new Date();
-            const capacityDateKey = formatDateToYMD(capacityDate);
-            const [parcelsData, stats, limitsResult] = await Promise.all([
-                getTodaysParcelsWithPhone(location.id),
-                getTodaysSummaryStats(location.id),
-                getEffectiveDailyLimitsForDateRange(location.id, capacityDate, capacityDate)
-                    .then(limits => ({ success: true as const, limits }))
-                    .catch(() => ({ success: false as const })),
-            ]);
-
-            setSummaryStats(stats);
-            setDailyLimit(
-                limitsResult.success ? (limitsResult.limits[capacityDateKey] ?? null) : undefined,
-            );
-
-            // Check if we need to fetch a specific parcel to get its location (but don't add it to the list)
-            const parcelId = searchParams.get("parcel");
-            if (parcelId && !parcelsData.find(p => p.id === parcelId)) {
-                await getParcelById(parcelId);
-            }
-
-            // Enhance parcels (already scoped to this location by the server action)
-            const enhancedParcels = parcelsData.map((parcel): TodayParcel => {
-                // Determine status: pickedUp > noShow > upcoming
-                let status: ParcelDisplayStatus;
-                if (parcel.isPickedUp) {
-                    status = "pickedUp";
-                } else if (parcel.noShowAt) {
-                    status = "noShow";
-                } else {
-                    status = "upcoming";
-                }
-                return {
-                    ...parcel,
-                    locationName: location.name,
-                    timeSlot:
-                        format(parcel.pickupEarliestTime, "HH:mm") +
-                        "-" +
-                        format(parcel.pickupLatestTime, "HH:mm"),
-                    status,
-                };
-            });
-
-            setParcels(sortTodaysParcels(enhancedParcels));
-        } catch {
-            // Error boundary will handle display
-            setLocationError("Failed to load data");
-        } finally {
-            setLoading(false);
-        }
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [locationSlug]); // searchParams intentionally excluded - only used for deep link, not a refetch trigger
-
-    useEffect(() => {
-        loadData();
-    }, [loadData]);
+        setReloadCount(count => count + 1);
+    }, []);
 
     // Listen for schedule grid refresh events (e.g., when parcels are updated elsewhere)
     useEffect(() => {
-        const handleRefreshScheduleGrid = async () => {
-            await loadData(); // Force refresh
+        const handleRefreshScheduleGrid = () => {
+            loadData(); // Force refresh
         };
 
         window.addEventListener("refreshScheduleGrid", handleRefreshScheduleGrid);
@@ -220,9 +220,9 @@ export function TodayHandoutsPage({ locationSlug }: TodayHandoutsPageProps) {
     }, [router]);
 
     // Handle parcel updates from ParcelAdminDialog
-    const handleParcelUpdated = useCallback(async () => {
+    const handleParcelUpdated = useCallback(() => {
         // For today's handouts, we show pickup status, so refetch on all actions
-        await loadData();
+        loadData();
     }, [loadData]);
 
     // Handle dialog close - remove parcel parameter from URL
@@ -268,17 +268,27 @@ export function TodayHandoutsPage({ locationSlug }: TodayHandoutsPageProps) {
         setCanPull(false);
     }, [isPulling, pullDistance, loadData]);
 
-    // Handle parcel click
-    const handleParcelClick = useCallback(
-        (parcel: TodayParcel) => {
+    // Open a parcel from the list or a QR scan
+    const openParcel = useCallback(
+        (parcelId: string) => {
             // Update URL with parcel parameter to trigger the modal
             const params = new URLSearchParams(searchParams.toString());
-            params.set("parcel", parcel.id);
+            params.set("parcel", parcelId);
             const newUrl = `${pathname}?${params.toString()}`;
             router.replace(newUrl);
         },
         [searchParams, pathname, router],
     );
+
+    // A scanned parcel from another location or day goes via the schedule
+    // hub, which opens it at its own location
+    const handleScan = (parcelId: string) => {
+        if (parcels.some(p => p.id === parcelId)) {
+            openParcel(parcelId);
+        } else {
+            router.push(`/schedule?parcel=${parcelId}`);
+        }
+    };
 
     if (loading) {
         return (
@@ -460,27 +470,39 @@ export function TodayHandoutsPage({ locationSlug }: TodayHandoutsPageProps) {
                                 </Tabs.List>
                             </Tabs>
                             {totalParcels > 0 && (
-                                <TextInput
-                                    placeholder={t("todayHandouts.search.placeholder")}
-                                    leftSection={<IconSearch size={14} />}
-                                    rightSection={
-                                        searchQuery ? (
-                                            <ActionIcon
-                                                size="xs"
-                                                variant="subtle"
-                                                color="gray"
-                                                onClick={() => setSearchQuery("")}
-                                                aria-label={t("todayHandouts.search.clear")}
-                                            >
-                                                <IconX size={12} />
-                                            </ActionIcon>
-                                        ) : null
-                                    }
-                                    value={searchQuery}
-                                    onChange={e => setSearchQuery(e.currentTarget.value)}
-                                    size="xs"
-                                    autoComplete="off"
-                                />
+                                <Group gap={6} wrap="nowrap">
+                                    <TextInput
+                                        style={{ flex: 1 }}
+                                        placeholder={t("todayHandouts.search.placeholder")}
+                                        leftSection={<IconSearch size={14} />}
+                                        rightSection={
+                                            searchQuery ? (
+                                                <ActionIcon
+                                                    size="xs"
+                                                    variant="subtle"
+                                                    color="gray"
+                                                    onClick={() => setSearchQuery("")}
+                                                    aria-label={t("todayHandouts.search.clear")}
+                                                >
+                                                    <IconX size={12} />
+                                                </ActionIcon>
+                                            ) : null
+                                        }
+                                        value={searchQuery}
+                                        onChange={e => setSearchQuery(e.currentTarget.value)}
+                                        size="xs"
+                                        autoComplete="off"
+                                    />
+                                    <Button
+                                        size="xs"
+                                        variant="outline"
+                                        leftSection={<IconQrcode size={14} />}
+                                        onClick={openScanner}
+                                        data-testid="today-scan-qr"
+                                    >
+                                        {tScanner("scan")}
+                                    </Button>
+                                </Group>
                             )}
                         </Stack>
                     </Paper>
@@ -570,7 +592,7 @@ export function TodayHandoutsPage({ locationSlug }: TodayHandoutsPageProps) {
                                             transition: "all 0.2s ease",
                                             minHeight: "48px", // Slightly reduced for mobile
                                         }}
-                                        onClick={() => handleParcelClick(parcel)}
+                                        onClick={() => openParcel(parcel.id)}
                                         onMouseEnter={e => {
                                             e.currentTarget.style.backgroundColor =
                                                 getCardBackground(parcel.status, 1);
@@ -702,6 +724,8 @@ export function TodayHandoutsPage({ locationSlug }: TodayHandoutsPageProps) {
                         </Stack>
                     )}
                 </Stack>
+
+                <QrScannerModal opened={scannerOpened} onClose={closeScanner} onScan={handleScan} />
 
                 {/* Parcel Admin Dialog */}
                 {selectedParcelId && (

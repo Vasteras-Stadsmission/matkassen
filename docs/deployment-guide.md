@@ -101,38 +101,156 @@ redirects, and unauthenticated admin rejection. Nginx, journald, Docker host
 configuration, and database recovery are deliberately outside routine
 application deployment.
 
-Cleanup removes stopped containers and dangling layers without `-a`, retaining
-tagged immutable images for the focused image-rollback follow-up.
+Each deploy pulls new immutable `sha-*` images (about 1.5 GB for the app and
+0.36 GB for the backup scheduler), so `update.sh` bounds what stays on disk.
+Before pulling, and again after a successful deploy, it keeps per repository:
+
+| Repository                         | Kept locally                                                                           |
+| ---------------------------------- | -------------------------------------------------------------------------------------- |
+| `matkassen`, `matkassen-db-backup` | the 3 newest releases, the release this deploy replaces, and anything a container uses |
+| `postgres`                         | the newest image and anything a container uses                                         |
+| `matkassen-postgres-rollback`      | `:previous`, the image the last PostgreSQL image update replaced (never pruned)        |
+
+"Newest" is the image's `org.opencontainers.image.created` label (the CI run
+time), not Docker's `Created` field, which keeps an old timestamp when a build
+is a GHA cache hit. Older `sha-*` tags stay in GHCR and can be pulled again.
+Cleanup runs before the 5 GiB free-space check, so a disk filled by old
+releases recovers on the next deploy instead of blocking it. Cleanup never
+force-removes an image, never prunes all unused images (`-a`), and never
+prunes a stopped PostgreSQL container.
+
+### PostgreSQL Image Updates
+
+Routine deploys never recreate or restart PostgreSQL, so changing the `db`
+image in `docker-compose.yml` (for example a Dependabot minor bump) does not
+reach the servers by itself. Every deploy prints a "PostgreSQL image not
+applied" warning while the running image differs from the configured one.
+
+Apply it with the **PostgreSQL image update** workflow (run manually from the
+Actions tab) once the release containing the change is deployed to both
+environments. It runs `scripts/postgres-image-update.sh` on staging, then waits
+for production approval. Approve it outside food-parcel handout hours: on
+production the script first takes a fresh backup with the nightly
+`backup-db.sh` (upload plus full restore validation), then restarts PostgreSQL
+on the new image. Downtime is one fast shutdown and start, normally a few
+seconds, during which web requests fail. Staging keeps no backups by policy.
+
+Before any downtime the script refuses when:
+
+- the image is another PostgreSQL major version (see
+  [PostgreSQL Major Upgrades](#postgresql-major-upgrades));
+- anything other than the image would change: the `db` service definition
+  (compared via Compose's configuration hash), the volume and network it
+  resolves to, or anything else in Compose's dry-run plan;
+- the image ships a different glibc, which can reorder text indexes (that
+  needs a planned `REINDEX`);
+- the production backup fails, or a deploy holds the host lock.
+
+Afterwards it checks the image, health, the `households` table and web's
+`/api/health`. Re-running the workflow when PostgreSQL already runs the image
+the tag points to only repeats these checks. If Docker Hub rebuilt the tag in
+the meantime, the re-run treats it as a new image: backup and restart again.
+
+Before restarting, the script tags the old image as
+`matkassen-postgres-rollback:previous` and prints the command that goes back to
+it. The restart runs in its own session, so a dropped SSH connection or a
+cancelled run cannot stop it halfway, and its output always goes to
+`/tmp/matkassen-postgres-restart.log`. The script never rolls back on its own.
+If PostgreSQL does not come back, run this in `/home/ubuntu/matkassen`; going
+back is safe because minor versions share the on-disk format, and the command
+waits for any restart that is still running:
+
+```bash
+echo 'services: {db: {image: "matkassen-postgres-rollback:previous"}}' | flock /tmp/matkassen-deploy.lock sudo docker compose -f docker-compose.yml -f - up -d --no-deps --force-recreate --pull never --wait --timeout 60 db
+```
+
+A restart can interrupt an SMS being sent. Such rows stay in `sending`:
+pickup reminders and "parcels ended" messages are recovered automatically after
+10 minutes, but enrollment and cancellation messages wait for manual review
+(`recoverStaleSendingRecords` in `app/utils/sms/sms-service.ts`).
+
+### PostgreSQL Major Upgrades
+
+A new major version cannot read the old data directory, so it is a planned
+migration, not an image update. Since PostgreSQL 18 the official image also
+keeps its data in `/var/lib/postgresql/<major>/docker` and refuses to start on
+a mount at the old `/var/lib/postgresql/data`, so the `db` volume is mounted at
+`/var/lib/postgresql`. Each major gets its own volume (`postgres19_data`): the
+upgrade restores into the new one and leaves the old one's data as it was, the
+way back.
+
+The backup image's `pg_dump` must be the server's major, since it refuses newer
+servers, so `Dockerfile.db-backup` moves with the image. The newer client dumps
+and validates against the older server too, which is what runs between the
+deploy and the upgrade.
+
+1. Merge the change of the `db` image, its volume and the backup client. The
+   deploy leaves PostgreSQL alone, warns "PostgreSQL image not applied", and
+   creates the new volume empty. Until step 2 is done, nothing may recreate the
+   `db` container from `docker-compose.yml`: not **Initial deploy**, not
+   `docker compose down` and `up`. Either would start web on the empty volume.
+2. Outside food-parcel handout hours, and away from the 02:00 backup, run the
+   **PostgreSQL major upgrade** workflow from the Actions tab. It runs
+   `scripts/postgres-major-upgrade.sh` on staging, then waits for production
+   approval. On a host already on the new major the script only checks it
+   (on production with a backup), so running the workflow again lets
+   production follow a staging-only run.
+
+Before any downtime the script refuses unless `docker-compose.yml` names a
+higher major on an unused, empty volume, and the old cluster has neither
+another database nor `ALTER SYSTEM` settings, which the copy would leave
+behind. On production it also requires a backup service whose `pg_dump` can
+read the new major, then takes a validated backup. It stops web and the backup
+service, recreates `db` on the new image and volume, starts the old image on
+the old volume beside it as `matkassen-postgres-old`, and copies the roles and
+the database with the new major's `pg_dumpall`, `pg_dump` and `pg_restore`. Web
+starts again only when row counts, schema objects, roles and grants match
+between the two clusters; on production a backup of the new cluster follows.
+Web is down for a minute or two with the current data. Interrupted SMS sends
+recover as described under [PostgreSQL Image Updates](#postgresql-image-updates).
+
+The run continues on the host if the SSH session or the workflow goes away; its
+output is in `/var/tmp/matkassen-postgres-major-upgrade.log`. If it fails before
+web starts on the new major, it starts the old image on the old volume again by
+itself, since nothing has written to the new cluster yet, and leaves the partial
+copy in the new volume. During the copy neither web nor the new cluster restarts
+on its own, so after a reboot mid-upgrade both stay down: go back with the
+command the log printed when web stopped. Remove that volume before the next attempt, and revert
+the change if that attempt is not soon, so that `docker-compose.yml` matches
+what runs. If web started on the new major and then fails, the script prints
+the command that goes back; that loses what web wrote on the new major. Once
+the new major has run for a while, remove the old volume and the rollback image
+`matkassen-postgres-rollback:<old major>` with the command the script prints at
+the end.
+
+Local development uses the new volume as well, so the next `docker compose up`
+starts an empty database: run `pnpm run db:migrate` and
+`ALLOW_TEST_SEED=1 ENV_NAME=local pnpm run seed:test-data`. The old local data
+stays in the `matkassen_postgres_data` volume until you remove it.
 
 ### SSH Host Identity Pinning
 
-Both deployment workflows verify the VPS host key before sending credentials or
-executing remote commands. `SERVER_SSH_FINGERPRINT` is a GitHub environment
-variable, not a secret, and must have the following value in each environment:
+The deployment workflows reach the servers with plain `ssh` through
+`.github/scripts/remote-run.sh`, which only connects when the server's host key
+matches its line in `.github/ssh_known_hosts`:
 
-| Environment  | Expected ECDSA SHA256 fingerprint                    |
+| Environment  | Expected ED25519 SHA256 fingerprint                  |
 | ------------ | ---------------------------------------------------- |
-| `staging`    | `SHA256:2P7G9KgU7IIP/Ty/R19MTKeG2oUn75naY+qw5WhO6Cs` |
-| `production` | `SHA256:92R9clTm9OvzjiTfB/6lkOnEquHgWo324JGWvG6tj9I` |
+| `staging`    | `SHA256:InEd9kBkCx3ay+F0ujwNJhmSWaLz6OFYO9mTP0Eo2bM` |
+| `production` | `SHA256:ujzu+noscaaXjN4IeCkOO7mzs3bkgTdfdrpqdccGLiE` |
 
-The pinned `appleboy/ssh-action` currently negotiates the servers' ECDSA host
-keys. Do not substitute the ED25519 fingerprint merely because a local OpenSSH
-client prefers ED25519; the fingerprint must match the key negotiated by the
-deployment action.
-
-Verify a fingerprint from the VPS provider console or an existing independently
+Verify a key from the VPS provider console or an existing independently
 trusted SSH session:
 
 ```bash
-sudo ssh-keygen -lf /etc/ssh/ssh_host_ecdsa_key.pub -E sha256
+sudo ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub -E sha256
 ```
 
 Do not establish trust from an unauthenticated `ssh-keyscan` result alone. After
 an intentional VPS rebuild or SSH host-key rotation, verify the new key through
-a trusted channel, update the corresponding GitHub environment variable, and
-run staging before approving production. An unexpected mismatch must be treated
-as a possible wrong-host or man-in-the-middle event until the change is
-explained.
+a trusted channel, update its line in `.github/ssh_known_hosts`, and run staging
+before approving production. An unexpected mismatch must be treated as a
+possible wrong-host or man-in-the-middle event until the change is explained.
 
 ## Docker Services
 
@@ -214,15 +332,15 @@ Production backups run automatically via `Dockerfile.db-backup`, which runs `scr
 2. Uploads the `.dump.gpg` file to the Elastx Swift container via `rclone`.
 3. Sets `X-Delete-After` for 14-day automatic expiry as a defense-in-depth retention guarantee.
 4. Full-restore validates the upload: creates `matkassen_nightly_validate`, streams `gpg --decrypt | pg_restore --exit-on-error` into it, runs a sentinel query (`SELECT to_regclass('public.households') IS NOT NULL`), drops the scratch DB. A wrong passphrase, corrupted upload, DDL incompatibility, or broken COPY stream fails the same night.
-5. Reports success/failure to Slack.
+5. Pings the `backup` check on healthchecks.io: success, or `/fail` on any failure. A missing ping also alerts (see [Alerting](#alerting)).
 
-**Cluster-level requirement**: the backup user needs `CREATEDB` to create and drop the scratch database. `deploy.sh` and `update.sh` apply this grant automatically on production. The widened privilege is cluster-level (the role can now create/drop databases), not app-level (it already owned every table in the app schema).
+**Cluster-level requirement**: the backup user needs `CREATEDB` to create and drop the scratch database. `deploy.sh` grants it on production; `update.sh` only verifies it and refuses to deploy without it. The widened privilege is cluster-level (the role can now create/drop databases), not app-level (it already owned every table in the app schema).
 
 #### Encryption Details
 
 - **Method**: Symmetric encryption using GPG (GnuPG)
 - **Algorithm**: AES256
-- **Passphrase**: Stored in GitHub Secrets as `DB_BACKUP_PASSPHRASE`, propagated to the host `.env` by `deploy.sh` / `update.sh`, then injected into the backup container via `docker-compose.backup.yml`
+- **Passphrase**: Stored in GitHub Secrets as `DB_BACKUP_PASSPHRASE`, written to the host `.env.backup` by `deploy.sh` / `update.sh`, which only the backup container reads (`env_file` in `docker-compose.backup.yml`). The web container loads `.env`, so backup secrets never go there
 - **Output filename**: `matkassen_backup_<timestamp>.dump.gpg` (binary GPG, not ASCII-armored — the payload is a PostgreSQL custom-format dump)
 
 #### Setting Up Encrypted Backups
@@ -260,7 +378,7 @@ export ENV_NAME=production   # backup-manage.sh refuses to run without this
 ./scripts/backup-manage.sh test
 ```
 
-This rebuilds the backup image (if needed) and execs the cron script inside the running `db-backup` container. The same encryption, upload, and validation steps run as for an automatic nightly backup.
+This runs the nightly script inside the running `db-backup` container, with that container's image, user and environment, so the same encryption, upload, and validation steps run as at 02:00. It never recreates the container or changes its image. If the container isn't running, it stops and points to `./scripts/backup-manage.sh start`.
 
 #### Restoring Encrypted Backups
 
@@ -322,7 +440,7 @@ sudo docker compose restart web
 
 1. Generate a new passphrase (`openssl rand -base64 32`).
 2. Update the `DB_BACKUP_PASSPHRASE` GitHub Secret.
-3. Re-deploy: `deploy.sh` / `update.sh` writes the new value into the host `.env`, and recreating the `db-backup` container picks it up.
+3. Re-deploy: `deploy.sh` / `update.sh` writes the new value into the host `.env.backup`, and recreating the `db-backup` container picks it up.
 4. The next nightly backup will be encrypted with the new passphrase and the full-restore validation will confirm it works end-to-end.
 5. **Old backups in Swift are still encrypted with the old passphrase.** Pick one of the two strategies below.
 
@@ -339,12 +457,18 @@ export OLD_PASS="old-passphrase-from-secret-history"
 export NEW_PASS="new-passphrase-from-github-secrets"
 export ENV_NAME=production
 
-# List the objects that need rekeying
+# List the objects that need rekeying. Single quotes: the Swift settings
+# exist only inside the db-backup container (from .env.backup).
 docker compose -f docker-compose.yml -f docker-compose.backup.yml \
-    --profile backup exec db-backup \
-    rclone lsf "elastx:${SWIFT_CONTAINER}/${SWIFT_PREFIX:-backups}" \
-    --include "matkassen_backup_*.dump.gpg" > /tmp/backups_to_rekey.txt
+    --profile backup exec -T db-backup \
+    sh -c 'rclone lsf "elastx:${SWIFT_CONTAINER}/${SWIFT_PREFIX:-backups}" --include "matkassen_backup_*.dump.gpg"' \
+    > /tmp/backups_to_rekey.txt
+wc -l < /tmp/backups_to_rekey.txt
+```
 
+Stop if the listing printed an error or the count is 0: the loop below would then rekey nothing and still finish without an error. Otherwise continue in the same shell:
+
+```bash
 # For each, stream-rekey with no intermediate plaintext on disk.
 # Passphrases arrive via process substitution / pipe rather than bash
 # herestrings, so they never touch the filesystem even briefly.
@@ -398,22 +522,21 @@ After re-encryption, rotate any Swift credentials that shared the compromise win
 
 # List recent backups in Swift (from inside the backup container)
 docker compose -f docker-compose.yml -f docker-compose.backup.yml \
-    --profile backup exec db-backup \
-    rclone lsf "elastx:${SWIFT_CONTAINER}/${SWIFT_PREFIX:-backups}" \
-    --include "matkassen_backup_*.dump.gpg"
+    --profile backup exec -T db-backup \
+    sh -c 'rclone lsf "elastx:${SWIFT_CONTAINER}/${SWIFT_PREFIX:-backups}" --include "matkassen_backup_*.dump.gpg"'
 ```
 
-Slack notifications fire on every nightly run (success or failure), with file size, duration, and the validation result. If validation fails the script still uploads the file but flags the run red — investigate before relying on that backup.
+A failed or missing nightly run makes healthchecks.io email you; a successful one sends nothing. If validation fails the script still uploads the file but reports a failure — investigate before relying on that backup.
 
 #### Troubleshooting
 
 **Backup container exits immediately with "DB_BACKUP_PASSPHRASE is not set"**
 
-- The host `.env` does not contain the variable (re-run `deploy.sh` / `update.sh` after confirming the GitHub Secret is set), or the `db-backup` service env block in `docker-compose.backup.yml` is missing the entry.
+- The host `.env.backup` does not contain the variable (re-run `deploy.sh` / `update.sh` after confirming the GitHub Secret is set), or the `db-backup` service in `docker-compose.backup.yml` no longer reads `.env.backup`.
 
-**Slack reports "validation failed" but upload succeeded**
+**healthchecks.io reports the `backup` check down**
 
-The Slack alert is a summary; the specific reason is in the backup container logs:
+The email only says that the run failed or did not arrive; the reason is in the backup container logs:
 
 ```bash
 sudo docker compose -f docker-compose.yml -f docker-compose.backup.yml \
@@ -422,7 +545,7 @@ sudo docker compose -f docker-compose.yml -f docker-compose.backup.yml \
 
 Match the log output to one of these:
 
-- `could not create scratch DB` and a hint mentioning `CREATEDB` → the backup role is missing the `CREATEDB` grant. `deploy.sh` and `update.sh` apply it on production, but both soft-fail (warning, not error). Fix manually: `docker compose exec -T db bash -c 'PGPASSWORD="$POSTGRES_PASSWORD" psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "ALTER USER \"$POSTGRES_USER\" CREATEDB;"'`.
+- `could not create scratch DB` and a hint mentioning `CREATEDB` → the backup role is missing the `CREATEDB` grant. `deploy.sh` grants it on production and `update.sh` refuses to deploy without it, so this usually means the role was changed by hand. Fix manually: `docker compose exec -T db bash -c 'PGPASSWORD="$POSTGRES_PASSWORD" psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "ALTER USER \"$POSTGRES_USER\" CREATEDB;"'`.
 - `pg_restore errored` → the decrypted dump didn't apply cleanly. Usually a DDL version skew between the dumping and restoring Postgres (both are the same instance, so this only happens if someone bumped the image tag mid-flight). Look for the `pg_restore:` error line just above.
 - `sentinel query returned 'f'` → the `households` table didn't survive the restore. Most commonly an empty or truncated dump; rarer: the schema was renamed and the sentinel check needs updating.
 - `decryption failed` → passphrase mismatch between encrypt and decrypt. Shouldn't happen (same env var in one run) — but check for stray edits and whether the container was restarted mid-run.
@@ -434,7 +557,7 @@ Match the log output to one of these:
 
 **Restore fails with `pg_restore: error: input file does not appear to be a valid archive`**
 
-- Decryption succeeded but the dump payload is corrupted. Try a different backup. If multiple backups in a row are corrupted, the live database may have produced a bad dump and the backup script should fail validation — check Slack history.
+- Decryption succeeded but the dump payload is corrupted. Try a different backup. If multiple backups in a row are corrupted, the live database may have produced a bad dump and the backup script should fail validation — check the `backup` check's history on healthchecks.io.
 
 ### Migrations
 
@@ -488,7 +611,11 @@ Incremental updates:
 - replaces only web and the production backup scheduler with `--no-deps`;
 - waits for the production backup scheduler to become healthy;
 - verifies exact images, zero immediate restarts, and an unchanged PostgreSQL
-  container before external checks; and
+  container before external checks;
+- removes release images beyond the retention limits before checking free
+  space and again after a successful deploy;
+- warns when the running PostgreSQL image differs from `docker-compose.yml`;
+  and
 - leaves nginx, journald, Docker host configuration, and PostgreSQL lifecycle
   untouched.
 
@@ -526,6 +653,32 @@ healthcheck:
     timeout: 10s
     retries: 3
 ```
+
+### Alerting
+
+Production alerts are emails from [healthchecks.io](https://healthchecks.io). Each job pings its own check there; healthchecks.io emails when a check reports a failure or misses its schedule, and again when it recovers. Nothing is sent while everything works. Pings have no body, so no personal data leaves the server.
+
+| Check                | Pinged by                          | Expected                  | Down means                                                                                                                                        |
+| -------------------- | ---------------------------------- | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `site`               | web container, every 5 min         | every 5 min, 30 min grace | `https://matcentralen.com/api/health` unreachable or not healthy (database, scheduler or disk) for 35 min, or the server or web container is down |
+| `backup`             | `scripts/backup-db.sh`             | 02:00 daily, 1 h grace    | backup or restore validation failed, no automatic expiry set, or no run                                                                           |
+| `sms-scheduler`      | SMS loop, after each completed run | every 5 min, 15 min grace | no completed SMS run for 20 min                                                                                                                   |
+| `sms-credits`        | SMS loop                           | every 5 min, 1 h grace    | HelloSMS credits below 100 (top up), or balance unreadable                                                                                        |
+| `sms-delivery`       | daily SMS check                    | 08:00 daily, 1 h grace    | SMS failed in the last 24 h, or sent 24–48 h ago and still unconfirmed (see the SMS admin page)                                                   |
+| `sms-reconciliation` | hourly status check                | hourly, 3 h grace         | no clean run for 4 hours                                                                                                                          |
+| `anonymization`      | weekly anonymization               | Sunday 02:00, 2 h grace   | errors, or no run                                                                                                                                 |
+| `org-sync`           | daily org membership sync          | 03:00 daily, 1 h grace    | errors, or no run                                                                                                                                 |
+
+Jobs that retry on their own (`site`, `sms-scheduler`, `sms-reconciliation`) send nothing when a run fails, so a single transient error stays quiet and only a failure that outlasts the grace period alerts. The other checks report a failure at once. `site` fetches the public URL through DNS, TLS and nginx, the way users reach the site; it runs on the server itself, so it cannot see a firewall that blocks traffic from outside. A failed deploy fails its GitHub Actions run, and GitHub emails about that.
+
+**Setup**, in this order:
+
+1. Create a project on healthchecks.io (the free Hobbyist plan is enough) and check that its email integration is on.
+2. Store the project's ping key as the GitHub secret `HEALTHCHECKS_PING_KEY`. The deploy writes it to `.env`; `deploy.sh` and `update.sh` refuse a production deploy without it. Staging has no key, so it sends no pings.
+3. Deploy to production.
+4. Run `./scripts/healthchecks-setup.sh` with a read-write API key from the project settings. It creates the checks above and pings each new one once, since a new check never alerts before its first ping. Re-run it after changing a schedule; it updates the existing checks.
+
+**Handing over**: invite the new maintainer to the project's team on healthchecks.io and change the email integration to their address.
 
 ## Security
 
@@ -607,16 +760,21 @@ sudo docker container prune
 sudo docker image prune
 ```
 
-Do not use `docker system prune -a --volumes` as a routine recovery command. It
-removes immutable release images and can remove unused named volumes. Inspect
-`sudo docker system df -v` before deleting anything else manually.
+Old release images are removed by every deploy (see Continuous Deployment), so
+re-running the latest deployment frees space too. Do not use
+`docker system prune -a --volumes` as a routine recovery command. It removes
+every unused image, including the previous release, and can remove unused
+named volumes. Inspect `sudo docker system df -v` before deleting anything else
+manually.
 
 ## Rollback Procedure
 
 Automated rollback is intentionally not part of the forward-deployment
 hardening. Until the compact image-only rollback workflow is added and rehearsed
-on staging, prefer a forward fix and preserve the exact running and prior image
-tags for diagnosis.
+on staging, prefer a forward fix. A deploy never removes the release it
+replaced, so that image stays on disk at least until the next deploy, and
+normally longer as one of the three newest (see Continuous Deployment). Any
+older `sha-*` image can be pulled from GHCR again.
 
 Routine recovery must never restore a database backup or attempt automatic
 down-migrations. Every normal migration must keep the prior application image
@@ -625,7 +783,8 @@ a separate disaster-recovery operation.
 
 Changes to Compose, nginx, PostgreSQL, journald, systemd, certificates, or VPS
 storage are planned infrastructure releases with their own recovery notes; they
-are not ordinary application rollbacks.
+are not ordinary application rollbacks. PostgreSQL minor image updates have
+their own workflow and recovery command (see PostgreSQL Image Updates).
 
 ## Performance Tuning
 

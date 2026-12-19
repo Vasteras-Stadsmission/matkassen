@@ -21,6 +21,17 @@
         "help": "Help",
         "helpAria": "Open help manuals"
     },
+    "qrScanner": {
+        "title": "Scan QR code",
+        "scan": "Scan",
+        "hint": "Hold the recipient's QR code inside the frame",
+        "starting": "Starting camera…",
+        "notParcel": "This QR code isn't for a food parcel.",
+        "permissionDenied": "The camera is blocked. Allow the camera for this site in your browser settings and try again.",
+        "noCamera": "No camera found on this device.",
+        "unsupported": "This browser can't use the camera here. Find the parcel in Today's Handouts instead.",
+        "cameraError": "The camera couldn't start. Close other apps using the camera and try again."
+    },
     "auth": {
         "login": "Log in",
         "logout": "Log out",
@@ -412,7 +423,14 @@
             "completed": "completed",
             "todayHandouts": "Today's Handouts",
             "weeklySchedule": "Weekly Schedule",
-            "noUpcomingSchedule": "No upcoming opening hours"
+            "noUpcomingSchedule": "No upcoming opening hours",
+            "upcoming": "Upcoming",
+            "bookedUnlimited": "{booked} booked",
+            "almostFull": "Almost full",
+            "full": "Full",
+            "overBy": "{excess} over",
+            "noUpcomingHandouts": "No handouts in the next 14 days",
+            "parcelNotFound": "The food parcel wasn't found. It may have been deleted – search for the household instead."
         },
         "noUpcomingSchedule": {
             "title": "No Upcoming Opening Hours",
@@ -777,6 +795,7 @@
             "firstNameInvalidCharacters": "First name contains invalid characters",
             "lastNameInvalidCharacters": "Last name contains invalid characters",
             "phoneNumberFormat": "Enter a valid mobile number (9-10 digits)",
+            "swedishNumbersOnly": "Only Swedish phone numbers (+46) are supported",
             "phoneDuplicate": "This phone number is already registered to another household",
             "phoneDuplicateWithInfo": "This phone number belongs to: {name} - {phone} (ID: {id})",
             "pickupLocation": "Select a pickup location",
@@ -1762,15 +1781,6 @@
             "alreadyNoShowError": "This food parcel is marked as no-show and cannot be rescheduled.",
             "pastError": "Cannot schedule food support in the past."
         }
-    },
-    "smsConfirm": {
-        "title": "Send SMS",
-        "recentWarning": "Recently Sent",
-        "recentWarningMessage": "An SMS was sent to this recipient at {time}. Are you sure you want to send another?",
-        "previousSms": "Previous SMS",
-        "moreHistory": "+{count} more",
-        "cancel": "Cancel",
-        "confirm": "Send SMS"
     },
     "statistics": {
         "title": "Statistics",

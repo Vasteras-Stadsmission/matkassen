@@ -23,20 +23,41 @@ import { LanguageSwitcher } from "../LanguageSwitcher";
 import { AuthDropdown } from "../AuthDropdown/AuthDropdown";
 import { SettingsDropdown } from "../SettingsDropdown";
 import { useTranslations } from "next-intl";
-import { usePathname } from "@/app/i18n/navigation";
+import { usePathname, useRouter } from "@/app/i18n/navigation";
 import type { TranslationFunction } from "@/app/[locale]/types";
 import { IconQrcode, IconHelpCircle } from "@tabler/icons-react";
 import { Link as LocalizedLink } from "@/app/i18n/navigation";
 import { useSession } from "next-auth/react";
+import { QrScannerModal } from "../QrScanner/QrScannerModal";
 
 import classes from "./HeaderSimple.module.css";
 
 // Special home link for the logo
 const HOME_LINK = "/";
 
+/**
+ * The nav link to highlight for a path: the home link on "/", else an exact
+ * match, else the longest link the path starts with (so /households/enroll
+ * highlights /households), else none.
+ */
+export function getActiveLink(pathname: string, links: { link: string }[]): string {
+    if (!pathname) return "";
+    if (pathname === "/") return HOME_LINK;
+
+    const exactMatch = links.find(link => link.link === pathname);
+    if (exactMatch) return exactMatch.link;
+
+    const matchingLinks = links
+        .filter(link => pathname.startsWith(link.link))
+        .sort((a, b) => b.link.length - a.link.length);
+    return matchingLinks.length > 0 ? matchingLinks[0].link : "";
+}
+
 export function HeaderSimple() {
     const pathname = usePathname();
+    const router = useRouter();
     const [opened, { toggle, close }] = useDisclosure(false);
+    const [scannerOpened, { open: openScanner, close: closeScanner }] = useDisclosure(false);
     const t = useTranslations() as TranslationFunction;
     const tCommon = useTranslations() as TranslationFunction;
     const theme = useMantineTheme();
@@ -51,8 +72,6 @@ export function HeaderSimple() {
     // showing admin nav/settings to non-admin users while the session loads.
     const isAdmin = status !== "loading" && session?.user?.role === "admin";
 
-    // State to track active link - initialized as empty string to ensure consistent SSR/client rendering
-    const [active, setActive] = useState("");
     const [issuesCount, setIssuesCount] = useState(0);
 
     // Fetch issues count on mount (only for admins)
@@ -102,88 +121,57 @@ export function HeaderSimple() {
         [t, issuesCount, isAdmin],
     );
 
-    // Calculate active link after hydration to prevent SSR/client mismatch
-    useEffect(() => {
-        if (!pathname) return;
+    const active = getActiveLink(pathname, links);
 
-        if (pathname === "/" || pathname === "") {
-            setActive(HOME_LINK);
-            return;
-        }
-
-        // First check for exact matches
-        const exactMatch = links.find(link => link.link === pathname);
-        if (exactMatch) {
-            setActive(exactMatch.link);
-            return;
-        }
-
-        // If we have a nested path like /households/enroll, prioritize the most specific match
-        const matchingLinks = links
-            .filter(link => pathname.startsWith(link.link))
-            .sort((a, b) => b.link.length - a.link.length); // Sort by length descending to get most specific match first
-
-        setActive(matchingLinks.length > 0 ? matchingLinks[0].link : "");
-    }, [pathname, links]);
-
-    // QR Code scanning link component
+    // QR code scanning button; the schedule hub opens the parcel at its location
     const scanQrLabel = t("navigation.scanQrCode");
-    const ScanQRCodeLink = () => {
-        if (showIconOnlyActions) {
-            return (
-                <Tooltip label={scanQrLabel} position="bottom" withArrow>
-                    <ActionIcon
-                        component="a"
-                        href="https://scanapp.org/"
-                        target="_blank"
-                        rel="noreferrer"
-                        variant="outline"
-                        aria-label={scanQrLabel}
-                        size="lg"
-                    >
-                        <IconQrcode size={18} stroke={1.8} />
-                    </ActionIcon>
-                </Tooltip>
-            );
-        }
-
-        return (
-            <Button
-                component="a"
-                href="https://scanapp.org/"
-                target="_blank"
-                rel="noreferrer"
-                variant="outline"
-                leftSection={<IconQrcode size={18} stroke={1.8} />}
-            >
-                {scanQrLabel}
-            </Button>
-        );
+    const handleScanClick = () => {
+        close();
+        openScanner();
     };
+    const handleScan = (parcelId: string) => router.push(`/schedule?parcel=${parcelId}`);
+    const scanQrCodeButton = showIconOnlyActions ? (
+        <Tooltip label={scanQrLabel} position="bottom" withArrow>
+            <ActionIcon
+                onClick={handleScanClick}
+                variant="outline"
+                aria-label={scanQrLabel}
+                size="lg"
+            >
+                <IconQrcode size={18} stroke={1.8} />
+            </ActionIcon>
+        </Tooltip>
+    ) : (
+        <Button
+            onClick={handleScanClick}
+            variant="outline"
+            leftSection={<IconQrcode size={18} stroke={1.8} />}
+        >
+            {scanQrLabel}
+        </Button>
+    );
 
     // In-app help link — points at /help index where role-filtered manuals
     // are listed. Visible to every authenticated user regardless of role;
     // the index itself filters which manuals to show.
     const helpLabel = t("navigation.help");
     const helpAriaLabel = t("navigation.helpAria");
-    const HelpLink = () => {
-        // Always render as an icon-only button to keep the header compact.
-        // The ScanQR button already carries text, so stacking two labelled
-        // buttons would eat into the nav area.
-        return (
-            <Tooltip label={helpLabel} position="bottom" withArrow>
-                <ActionIcon
-                    component={LocalizedLink}
-                    href="/help"
-                    variant="subtle"
-                    aria-label={helpAriaLabel}
-                    size="lg"
-                >
-                    <IconHelpCircle size={20} stroke={1.8} />
-                </ActionIcon>
-            </Tooltip>
-        );
-    };
+    // Always render as an icon-only button to keep the header compact.
+    // The ScanQR button already carries text, so stacking two labelled
+    // buttons would eat into the nav area.
+    const helpLink = (
+        <Tooltip label={helpLabel} position="bottom" withArrow>
+            <ActionIcon
+                component={LocalizedLink}
+                href="/help"
+                variant="subtle"
+                aria-label={helpAriaLabel}
+                size="lg"
+            >
+                <IconHelpCircle size={20} stroke={1.8} />
+            </ActionIcon>
+        </Tooltip>
+    );
 
     const handleNavigation = () => {
         // Close mobile menu if open
@@ -282,10 +270,10 @@ export function HeaderSimple() {
                         visibleFrom="md"
                     >
                         <LanguageSwitcher />
-                        <HelpLink />
+                        {helpLink}
                         <AuthDropdown />
                         {isAdmin && <SettingsDropdown />}
-                        <ScanQRCodeLink />
+                        {scanQrCodeButton}
                     </Group>
                     <Burger opened={opened} onClick={toggle} hiddenFrom="md" size="sm" />
                 </Container>
@@ -304,13 +292,15 @@ export function HeaderSimple() {
                     {mobileLinks}
                     <div className={classes.mobileActions}>
                         <LanguageSwitcher />
-                        <HelpLink />
-                        <ScanQRCodeLink />
+                        {helpLink}
+                        {scanQrCodeButton}
                         {isAdmin && <SettingsDropdown />}
                         <AuthDropdown />
                     </div>
                 </div>
             </Drawer>
+
+            <QrScannerModal opened={scannerOpened} onClose={closeScanner} onScan={handleScan} />
         </>
     );
 }

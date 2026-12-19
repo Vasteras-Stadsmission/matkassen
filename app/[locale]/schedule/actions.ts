@@ -41,7 +41,7 @@ import {
     protectedReadAction,
     protectedAgreementReadAction,
     protectedAdminAgreementReadAction,
-    protectedAdminAction,
+    protectedAdminAgreementAction,
 } from "@/app/utils/auth/protected-action";
 import { success, failure, type ActionResult } from "@/app/utils/auth/action-result";
 import { logError } from "@/app/utils/logger";
@@ -54,11 +54,19 @@ import { auditDetailsForChanges, buildChanges } from "@/app/utils/audit/changes"
 import { ParcelValidationError } from "@/app/utils/errors/validation-errors";
 import {
     enumerateDateKeys,
+    loadDailyLimitMonthData,
     loadLocationLimitContext,
     lockPickupLocationsForCapacity,
     stockholmDateKey,
+    stockholmTodayKey,
     type CapacityTransaction,
 } from "@/app/utils/capacity/daily-limits";
+import {
+    addDaysToDateKey,
+    pickUpcomingHandouts,
+    UPCOMING_HANDOUT_DAYS_AHEAD,
+    type UpcomingHandout,
+} from "@/app/utils/schedule/upcoming-handouts";
 
 import { type DbOrTransaction } from "@/app/db/types";
 // Import types for use within this server action file
@@ -138,7 +146,7 @@ function mapScheduleParcel(
 /**
  * Get a specific parcel by ID, regardless of date
  */
-export const getParcelById = protectedReadAction(
+export const getParcelById = protectedAgreementReadAction(
     async (_session, parcelId: string): Promise<FoodParcel | null> => {
         try {
             const parcelsData = await db
@@ -219,6 +227,43 @@ export const getPickupLocations = protectedReadAction(
 );
 
 /**
+ * The next handout days after today for every pickup location, keyed by
+ * location id, with booked parcels and the day's limit (null = no limit).
+ */
+export const getUpcomingHandouts = protectedReadAction(
+    async (): Promise<Record<string, UpcomingHandout[]>> => {
+        try {
+            const today = stockholmTodayKey();
+            const dateKeys = enumerateDateKeys(
+                addDaysToDateKey(today, 1),
+                addDaysToDateKey(today, UPCOMING_HANDOUT_DAYS_AHEAD),
+            );
+            const locations = await db.select({ id: pickupLocations.id }).from(pickupLocations);
+
+            // A location that fails is left out, so the hub shows no look-ahead
+            // for it rather than a wrong "no handouts".
+            const entries = await Promise.all(
+                locations.map(async ({ id }) => {
+                    try {
+                        const data = await loadDailyLimitMonthData(db, id, dateKeys);
+                        return [[id, pickUpcomingHandouts(data)] as const];
+                    } catch (error) {
+                        logError("Error fetching upcoming handouts", error, { locationId: id });
+                        return [];
+                    }
+                }),
+            );
+            return Object.fromEntries(entries.flat());
+        } catch (error) {
+            // The hub loads this together with the location list; a throw here
+            // would hide every location, so show no look-ahead instead.
+            logError("Error fetching upcoming handouts", error);
+            return {};
+        }
+    },
+);
+
+/**
  * Internal query — not exported. Fetches today's parcels without auth or phone numbers.
  * Used by both getTodaysParcels and getTodaysParcelsWithPhone to avoid double auth checks.
  * Pass locationId to scope results to a single location (required when phone numbers are included).
@@ -273,8 +318,7 @@ async function queryTodaysParcels(locationId?: string): Promise<FoodParcel[]> {
  * Requires authentication. Does not include phone numbers — use getTodaysParcelsWithPhone
  * on the handouts page where staff need phone-based search.
  */
-// eslint-disable-next-line @typescript-eslint/no-unused-vars
-export const getTodaysParcels = protectedReadAction(async (_session): Promise<FoodParcel[]> => {
+export const getTodaysParcels = protectedAgreementReadAction(async (): Promise<FoodParcel[]> => {
     try {
         return await queryTodaysParcels();
     } catch (error) {
@@ -289,7 +333,6 @@ export const getTodaysParcels = protectedReadAction(async (_session): Promise<Fo
  * Requires a locationId so phone numbers are never sent for other locations.
  */
 export const getTodaysParcelsWithPhone = protectedAgreementReadAction(
-    // eslint-disable-next-line @typescript-eslint/no-unused-vars
     async (_session, locationId: string): Promise<FoodParcel[]> => {
         try {
             const parcels = await queryTodaysParcels(locationId);
@@ -589,7 +632,7 @@ export const getEffectiveDailyLimitsForDateRange = protectedReadAction(
 /**
  * Update a food parcel's schedule (used when dragging to a new timeslot)
  */
-export const updateFoodParcelSchedule = protectedAdminAction(
+export const updateFoodParcelSchedule = protectedAdminAgreementAction(
     async (
         session,
         parcelId: string,
@@ -1467,7 +1510,7 @@ async function identifyOutsideHoursParcels(locationId: string): Promise<{
 /**
  * Get all future outside-hours parcels for a specific location
  */
-export const getOutsideHoursParcelsForLocation = protectedReadAction(
+export const getOutsideHoursParcelsForLocation = protectedAgreementReadAction(
     async (_session, locationId: string): Promise<FoodParcel[]> => {
         try {
             const { outsideParcels } = await identifyOutsideHoursParcels(locationId);
@@ -1500,7 +1543,7 @@ export const getTotalOutsideHoursCount = protectedAdminAgreementReadAction(
 /**
  * Bulk reschedule multiple parcels to a new time slot
  */
-export const bulkRescheduleParcels = protectedAdminAction(
+export const bulkRescheduleParcels = protectedAdminAgreementAction(
     async (
         session,
         parcelIds: string[],

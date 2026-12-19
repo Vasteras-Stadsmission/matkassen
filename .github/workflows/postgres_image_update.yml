@@ -1,0 +1,77 @@
+name: PostgreSQL image update
+
+# Applies a PostgreSQL minor/patch image change from docker-compose.yml to the
+# running database. Routine deploys never restart PostgreSQL, so this is the
+# separate, scheduled step that does (docs/deployment-guide.md, "PostgreSQL
+# Image Updates"). Staging runs first; production waits for environment
+# approval. Approve it outside food-parcel handout hours: PostgreSQL restarts,
+# which normally takes seconds.
+
+on:
+    workflow_dispatch:
+
+permissions:
+    contents: read
+
+jobs:
+    staging:
+        runs-on: ubuntu-latest
+        # Shared with continuous_deployment.yml so a deploy and a database
+        # update never run on the same host at once.
+        concurrency:
+            group: deploy-staging
+            cancel-in-progress: false
+        environment:
+            name: staging
+            url: https://staging.matcentralen.com
+        steps:
+            - name: Checkout repository
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+
+            - name: Update PostgreSQL image on staging
+              # Long enough for a slow image pull.
+              timeout-minutes: 30
+              env:
+                  SSH_HOST: ${{ secrets.SERVER_HOST_STAGING }}
+                  SSH_USER: ${{ secrets.SERVER_USER }}
+                  SSH_KEY: ${{ secrets.SERVER_SSH_KEY }}
+              run: |
+                  .github/scripts/remote-run.sh staging <<'REMOTE'
+                      set -euo pipefail
+                      export ENV_NAME="staging"
+                      bash /home/ubuntu/matkassen/scripts/postgres-image-update.sh
+                  REMOTE
+
+    production:
+        needs: staging
+        runs-on: ubuntu-latest
+        # Shared with continuous_deployment.yml. A job waiting for approval holds
+        # the group, so a production deploy queues behind this job and vice
+        # versa; reject whichever should not go first.
+        concurrency:
+            group: deploy-production
+            cancel-in-progress: false
+        environment:
+            name: production
+            url: https://matcentralen.com
+        steps:
+            - name: Checkout repository
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+
+            - name: Update PostgreSQL image on production
+              # Covers the pull and the pre-restart backup.
+              timeout-minutes: 60
+              env:
+                  SSH_HOST: ${{ secrets.SERVER_HOST_PRODUCTION }}
+                  SSH_USER: ${{ secrets.SERVER_USER }}
+                  SSH_KEY: ${{ secrets.SERVER_SSH_KEY }}
+              run: |
+                  .github/scripts/remote-run.sh production <<'REMOTE'
+                      set -euo pipefail
+                      export ENV_NAME="production"
+                      bash /home/ubuntu/matkassen/scripts/postgres-image-update.sh
+                  REMOTE
