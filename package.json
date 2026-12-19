@@ -83,7 +83,6 @@
         "@testing-library/react": "^16.3.3",
         "@types/ms": "^2.1.0",
         "@types/node": "^26.6.12",
-        "@types/node-cron": "^4.6.0",
         "@types/qrcode": "^1.5.6",
         "@types/react": "^19.3.4",
         "@types/react-dom": "^19.3.0",
