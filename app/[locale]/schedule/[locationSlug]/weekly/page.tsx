@@ -1,4 +1,5 @@
 import { Metadata } from "next";
+import { getTranslations } from "next-intl/server";
 import { AgreementProtection } from "@/components/AgreementProtection";
 import { WeeklySchedulePage } from "./components/WeeklySchedulePage";
 
@@ -11,8 +12,9 @@ interface Props {
 }
 
 export async function generateMetadata(): Promise<Metadata> {
+    const t = await getTranslations("schedule.location.landing");
     return {
-        title: "Weekly Schedule",
+        title: t("weeklySchedule"),
     };
 }
 
