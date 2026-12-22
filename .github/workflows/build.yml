@@ -222,11 +222,16 @@ jobs:
                               app=true
                               dev=true
                               ;;
-                          Dockerfile.db-backup|scripts/backup-db.sh)
+                          Dockerfile.db-backup|scripts/backup-db.sh|scripts/backup-restore.sh|__tests__/scripts/backup-restore.postgres.sh)
                               backup=true
                               ;;
                           nginx/Dockerfile|nginx/.dockerignore|nginx/generate-nginx-config.sh|nginx/nginx.conf.template|nginx/shared.conf)
                               nginx=true
+                              ;;
+                          docker-compose.yml)
+                              # The restore test runs its PostgreSQL version.
+                              backup=true
+                              compose=true
                               ;;
                           docker-compose*.yml)
                               compose=true
@@ -320,6 +325,10 @@ jobs:
                       rclone version
                       gpg --version
                   '
+
+            - name: Test database restore
+              if: steps.changes.outputs.backup == 'true'
+              run: ./__tests__/scripts/backup-restore.postgres.sh matkassen-db-backup:ci
 
             - name: Build nginx development image
               if: steps.changes.outputs.nginx == 'true'
