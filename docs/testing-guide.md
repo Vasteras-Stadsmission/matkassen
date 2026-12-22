@@ -13,9 +13,11 @@ The project uses:
 ### Running Tests
 
 ```bash
-pnpm test              # Run all unit tests
-pnpm test -- --watch   # Watch mode
-pnpm test -- --ui      # Interactive UI
+pnpm test                        # Unit and integration tests
+pnpm run test:unit               # Unit tests only
+pnpm run test:integration        # Integration tests (in-process PGlite, no Docker)
+pnpm run test:watch              # Watch unit tests
+pnpm run test:ui                 # Interactive UI
 ```
 
 ### Test File Conventions
@@ -57,7 +59,7 @@ describe("MyComponent", () => {
 
 ### Status: ⚠️ LOCAL ONLY (Not CI-Ready)
 
-E2E tests require GitHub OAuth authentication and run against a local database. They are **intentionally minimal** to avoid flakiness from database state assumptions.
+E2E tests require GitHub OAuth authentication and run against a local database. They are mostly smoke tests, to avoid flakiness from database state assumptions.
 
 ### Philosophy
 
@@ -68,7 +70,7 @@ E2E tests require GitHub OAuth authentication and run against a local database. 
 - ✅ Navigation flows work
 - ✅ API endpoints are reachable
 
-**DON'T test** (until we have data seeding):
+**DON'T test** (the specs don't rely on seeded data):
 
 - ❌ Data mutations
 - ❌ Complex multi-step workflows
@@ -76,20 +78,21 @@ E2E tests require GitHub OAuth authentication and run against a local database. 
 
 ### First-Time Setup
 
-**Authentication is required once** (valid ~30 days):
+The tests reuse your own session, copied from a normal browser. You need Chromium once (`pnpm exec playwright install chromium`), then:
 
 ```bash
 pnpm run test:e2e:auth
 ```
 
-This opens a browser:
+The script asks you to paste a cookie:
 
-1. Click "Sign in with GitHub"
-2. Complete OAuth flow
-3. Wait on dashboard (session is saved automatically)
-4. Close browser when prompted
+1. Open http://localhost:3000/sv and sign in with GitHub
+2. In DevTools, go to Application → Cookies → http://localhost:3000
+3. Copy the value of `next-auth.session-token.v4` and paste it into the terminal
 
-Session is saved to `.auth/user.json` (gitignored) and reused by all tests.
+It is saved to `.auth/user.json` (gitignored) and reused by the tests. The session lasts up to 90 days.
+
+The account needs the `admin` role, since the settings tests open admin pages. See the README for how to make the first user an admin.
 
 ### Running E2E Tests
 
@@ -115,39 +118,22 @@ rm -rf .auth && pnpm run test:e2e:auth
 
 ### What E2E Tests Cover
 
-**Current coverage** (stable, non-flaky):
+| Spec                                                                                        | Covers                                            |
+| ------------------------------------------------------------------------------------------- | ------------------------------------------------- |
+| `auth-verification`                                                                         | The session loads and survives a refresh          |
+| `admin`                                                                                     | Admin pages load without errors                   |
+| `navigation`                                                                                | Moving between sections, back/forward             |
+| `locale-toggle`                                                                             | Skipped: switching between Swedish and English    |
+| `public-parcel`                                                                             | `/p/*` opens without login, also with `?lang=`    |
+| `api-health`                                                                                | Admin endpoints require auth and never return 500 |
+| `household-removal`, `household-wizard-security`, `verification-questions`, `parcel-pickup` | Smoke tests of those flows                        |
+| `settings-users`                                                                            | The user management page                          |
 
-1. **Authentication** (`auth-verification.spec.ts`)
-    - Session loads correctly
-    - User avatar visible
-    - Auth persists across refreshes
-
-2. **Admin Pages** (`admin.spec.ts`)
-    - Dashboard, households, schedule, handout locations, SMS dashboard load
-    - No crashes (500 errors)
-    - No assumptions about content
-
-3. **Navigation** (`navigation.spec.ts`)
-    - Sequential navigation through all sections
-    - Back/forward browser navigation
-    - Direct URL navigation
-    - English locale navigation
-
-4. **Public Pages** (`public-parcel.spec.ts`)
-    - `/p/*` routes accessible without auth
-    - Graceful handling of invalid parcel IDs
-    - Multi-language support via query params
-    - Protected routes correctly reject unauthenticated users
-
-5. **API Health** (`api-health.spec.ts`)
-    - Admin endpoints return 2xx/4xx (never 500 or 404)
-    - Proper JSON responses
-    - Protected endpoints require auth
-    - Public health endpoint accessible
+`household-wizard-security` fails as it stands: it reads its session from `playwright/.auth/admin.json`, which `test:e2e:auth` does not create.
 
 ### What E2E Tests DON'T Cover (Intentionally)
 
-These require data seeding infrastructure (future work):
+These would need the specs to set up their own data (see [Test Data Seeding](#test-data-seeding)):
 
 - ❌ Household creation workflows
 - ❌ Parcel creation and management
@@ -159,13 +145,9 @@ These require data seeding infrastructure (future work):
 
 ```
 e2e/
-├── auth.setup.ts                # Authentication setup (required)
-├── test-helpers.ts              # Shared utilities
-├── auth-verification.spec.ts    # Auth smoke tests
-├── admin.spec.ts                # Page load tests
-├── navigation.spec.ts           # Navigation flows
-├── public-parcel.spec.ts        # Public route tests
-└── api-health.spec.ts           # API endpoint checks
+├── auth.setup.ts      # Checks the saved session (required)
+├── test-helpers.ts    # Shared utilities
+└── *.spec.ts          # Specs, see the table above
 ```
 
 ### Writing New E2E Tests
@@ -279,8 +261,10 @@ Use the guarded seed script when local or staging needs predictable data for
 manual smoke tests or focused Playwright flows:
 
 ```bash
-ALLOW_TEST_SEED=1 ENV_NAME=local pnpm seed:test-data
+(set -a; . ./.env && ALLOW_TEST_SEED=1 ENV_NAME=local pnpm run seed:test-data)
 ```
+
+The subshell loads `.env`, which the script does not read by itself.
 
 For staging, run a one-off container from the deployed app image and mount the
 repo script read-only. This uses the same app image and Compose environment

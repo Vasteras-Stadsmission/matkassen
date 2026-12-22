@@ -7,7 +7,7 @@ Before making ANY changes:
 - [ ] **Server actions use `protectedAction()`** - MANDATORY (enforced by `pnpm run validate`)
 - [ ] **Admin API routes use `authenticateAdminRequest()`** - MANDATORY for `/api/admin/*`
 - [ ] **All user-facing text uses i18n** - No hardcoded strings, use message IDs
-- [ ] **Environment variables in 5 places** - `.env.example`, GitHub Secrets, 2 workflows, 2 deploy scripts
+- [ ] **Environment variables in every place** - `.env.example`, GitHub Secrets, 2 workflows, `scripts/write-env.sh`
 - [ ] **No intermediate files** - Edit originals directly, never create temp files
 - [ ] **No new docs without permission** - Only edit existing markdown files
 - [ ] **Check `.gitignore`** - Never edit `.next/`, `node_modules/`, etc.
@@ -19,9 +19,11 @@ Before making ANY changes:
 
 ## Project Overview
 
-**Production-ready, not yet released** Next.js 15 admin tool for food parcel distribution. Deployed via Docker to VPS with GitHub OAuth authentication.
+Next.js 16 admin tool for food parcel distribution. Deployed via Docker to VPS with GitHub OAuth authentication.
 
-**Tech Stack**: Next.js 15, PostgreSQL, Drizzle ORM, Mantine v8, Tailwind, NextAuth v5, Playwright, Vitest
+**In production with real household data**, so every migration must be backward compatible: the running version keeps serving traffic while a deploy migrates the database. See [deploy-window backward compatibility](docs/database-guide.md#deploy-window-backward-compatibility).
+
+**Tech Stack**: Next.js 16, PostgreSQL, Drizzle ORM, Mantine v8, Tailwind, NextAuth v5, Playwright, Vitest
 
 **Key Features**: Household management, parcel scheduling, SMS notifications, multi-language support (20+ languages), QR codes
 
@@ -40,7 +42,7 @@ pnpm run db:migrate       # Apply migrations
 
 # Testing
 pnpm test                 # Unit tests (Vitest)
-pnpm run test:e2e:auth    # E2E auth setup (one-time, valid 30 days)
+pnpm run test:e2e:auth    # E2E auth setup (one-time, valid 90 days)
 pnpm run test:e2e         # Run E2E tests (Playwright)
 ```
 
@@ -170,7 +172,7 @@ docs/                # Domain-specific guides
 **Human-readable docs**:
 
 - `README.md` - Quick start for humans
-- `docs/user-manual.md` - End-user documentation
+- `docs/anvandarguide-sv.md` - End-user documentation (Swedish)
 - `docs/user-flows.md` - User workflows
 
 ---
@@ -200,13 +202,13 @@ docs/                # Domain-specific guides
 
 ### Adding Environment Variable
 
-**Must update 5 places** (or it won't work in production):
+**Must update every place** (or it won't work in production):
 
 1. `.env.example` - with description
 2. GitHub Secrets (if sensitive)
 3. `.github/workflows/init_deploy.yml`
 4. `.github/workflows/continuous_deployment.yml`
-5. Both `deploy.sh` and `update.sh`
+5. `scripts/write-env.sh`, which writes `.env` for both `deploy.sh` and `update.sh`
 
 See `docs/deployment-guide.md` for examples.
 
@@ -219,7 +221,7 @@ See `docs/deployment-guide.md` for examples.
 
 ### Writing E2E Tests
 
-1. Run `pnpm run test:e2e:auth` (first time only, valid 30 days)
+1. Run `pnpm run test:e2e:auth` (first time only, valid 90 days)
 2. Use `[data-testid]` selectors (preferred)
 3. Test static behavior only (no data mutations without seed infrastructure)
 4. See `docs/testing-guide.md` for philosophy and patterns
@@ -246,7 +248,7 @@ See `docs/business-logic.md` for full explanation.
 
 ### Background Services
 
-SMS scheduler runs automatically — started by `/api/health` self-healing on the first poll from the Docker `HEALTHCHECK` (within ~30s of any deploy). Uses PostgreSQL advisory locks for safety across instances.
+SMS scheduler runs automatically — started by `/api/health` self-healing on the first poll from the Docker `HEALTHCHECK` (within ~30s of any deploy). Overlapping runs are prevented by flags inside the process, not by a database lock, so run a single web instance. It does not run under `pnpm run dev`.
 
 **Monitor**: `curl https://your-domain.com/api/health`
 

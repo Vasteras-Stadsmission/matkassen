@@ -124,8 +124,8 @@ Staff can add location-specific verification questions to ensure correct househo
 
 ### SMS Notifications
 
-- Sent 1 day before scheduled pickup (configurable)
-- Includes location name, address, pickup window
+- Reminder sent once the pickup is less than 48 hours away
+- Includes the pickup date, start time and a link to the public parcel page
 - Supports 20+ languages via household preference
 - Queue-based delivery with retry logic
 
@@ -134,16 +134,17 @@ Staff can add location-specific verification questions to ensure correct househo
 ### Background Processing
 
 - Scheduler is started on the first hit to `/api/health` (self-healing path in `app/api/health/route.ts`); the Docker container's `HEALTHCHECK` polls that route every 30 seconds, so the scheduler is up within a minute of any deploy
-- Checks for pending SMS every minute
-- PostgreSQL advisory locks prevent duplicate processing
+- Processes SMS every 5 minutes by default (`SMS_SEND_INTERVAL`)
+- Overlapping runs are prevented by flags inside the process, not by a database lock, so run a single web instance.
 
 ### SMS Lifecycle
 
-1. **Scheduled** - Created 24h before parcel pickup
-2. **Pending** - Ready to send
-3. **Sent** - Successfully delivered
-4. **Failed** - Delivery failed (retries up to 3 times)
-5. **Cancelled** - Parcel cancelled before SMS sent
+1. **Queued** - Waiting to be sent. Automatic reminders skip this step: they are created when they are sent
+2. **Sending** - Being handed to HelloSMS
+3. **Sent** - Accepted by HelloSMS (or simulated, in test mode). Whether it reached the phone is tracked separately, from HelloSMS's status callback
+4. **Retrying** - A temporary error; tried again after 5 and then 30 minutes
+5. **Failed** - Gave up after 3 attempts, a permanent error, or too few HelloSMS credits
+6. **Cancelled** - Cancelled before it was sent
 
 ### Monitoring
 

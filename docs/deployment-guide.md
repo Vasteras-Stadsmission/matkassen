@@ -38,37 +38,30 @@ sudo apt-get install gnupg --yes
 
 ## Environment Variable Management
 
-**CRITICAL**: Adding new env vars requires updates in **5 places**:
+A variable reaches the servers only if it is passed all the way through:
 
-1. `.env.example` - Documentation with clear descriptions
-2. GitHub Secrets (if sensitive)
-3. `.github/workflows/init_deploy.yml` - Export in env section
-4. `.github/workflows/continuous_deployment.yml` - Export in env section
-5. Both `deploy.sh` and `update.sh` - Add to .env file creation
+1. `.env.example`: document it.
+2. GitHub Secrets, if it is sensitive.
+3. Both `.github/workflows/init_deploy.yml` and `continuous_deployment.yml`:
+    - a secret goes in the step's `env:` block **and** in the list of names passed to `.github/scripts/remote-run.sh`;
+    - a plain value is an `export` in the remote script.
+4. `scripts/write-env.sh`, which writes the server's `.env` for both `deploy.sh` and `update.sh`. Variables that only the backup container needs go in the `.env.backup` block.
 
-**Never hardcode in `docker-compose.yml`** - use .env file pattern.
+**Never hardcode values in `docker-compose.yml`**.
 
-### Example: Adding a New Environment Variable
+### Example: Adding a Secret
+
+```yaml
+# In both workflows
+env:
+    NEW_FEATURE_API_KEY: ${{ secrets.NEW_FEATURE_API_KEY }}
+run: |
+    .github/scripts/remote-run.sh ... NEW_FEATURE_API_KEY <<'REMOTE'
+```
 
 ```bash
-# 1. Add to .env.example with description
-NEW_FEATURE_API_KEY=your-api-key-here  # API key for new feature
-
-# 2. Add to GitHub Secrets (if sensitive)
-# Go to Settings → Secrets → Actions → New repository secret
-
-# 3. Add to init_deploy.yml
-env:
-  NEW_FEATURE_API_KEY: ${{ secrets.NEW_FEATURE_API_KEY }}
-
-# 4. Add to continuous_deployment.yml
-env:
-  NEW_FEATURE_API_KEY: ${{ secrets.NEW_FEATURE_API_KEY }}
-
-# 5. Add to deploy.sh and update.sh
-cat > .env << EOF
-NEW_FEATURE_API_KEY=${NEW_FEATURE_API_KEY}
-EOF
+# scripts/write-env.sh, inside the { ... } block that is piped to _write_env_install "$target"
+printf 'NEW_FEATURE_API_KEY="%s"\n' "$NEW_FEATURE_API_KEY"
 ```
 
 ## Deployment Flow
@@ -89,8 +82,8 @@ EOF
 
 Workflow: `.github/workflows/continuous_deployment.yml`
 
-The workflow validates and tests the exact `main` commit before publishing its
-images. Routine updates replace only web and the stateless backup scheduler,
+Validation and tests run on the pull request (`build.yml`); this workflow builds
+and publishes images from the merged `main` commit. Routine updates replace only web and the stateless backup scheduler,
 using immutable SHA tags and `--no-deps` so Compose cannot recreate PostgreSQL.
 The update fails unless the intended image revisions are healthy, restart-free,
 and the PostgreSQL container ID remains unchanged.
@@ -224,8 +217,8 @@ the new major has run for a while, remove the old volume and the rollback image
 the end.
 
 Local development uses the new volume as well, so the next `docker compose up`
-starts an empty database: run `pnpm run db:migrate` and
-`ALLOW_TEST_SEED=1 ENV_NAME=local pnpm run seed:test-data`. The old local data
+starts an empty database: run `pnpm run db:migrate` and the seed command in the
+[testing guide](testing-guide.md#test-data-seeding). The old local data
 stays in the `matkassen_postgres_data` volume until you remove it.
 
 ### SSH Host Identity Pinning
@@ -254,36 +247,30 @@ possible wrong-host or man-in-the-middle event until the change is explained.
 
 ## Docker Services
 
-```yaml
-services:
-    app: # Next.js application
-    db: # PostgreSQL database
-    nginx: # Reverse proxy
-    certbot: # SSL certificate renewal
-```
+`docker-compose.yml` runs `web` (Next.js) and `db` (PostgreSQL). `docker-compose.backup.yml` adds `db-backup` in production. Nginx and Certbot run on the host, not in Docker.
 
-### Production Stack
+Run these on the server, in `~/matkassen`:
 
 ```bash
 # View running services
-docker compose ps
+sudo docker compose ps
 
-# View logs
-docker compose logs -f app
-docker compose logs -f db
+# View logs (see production-logs.md for retained history)
+sudo docker compose logs -f web
 
-# Restart service
-docker compose restart web
+# Open a shell in the app container
+sudo docker compose exec web sh
 
-# Full restart
-docker compose down && docker compose up -d
+# Restart the app or Nginx
+sudo docker compose restart web
+sudo systemctl restart nginx
 ```
 
 ## Background Services
 
 The SMS scheduler is started lazily on the first hit to `/api/health` (self-healing path in `app/api/health/route.ts`). The Docker container's `HEALTHCHECK` polls that route every 30 seconds, so the scheduler is running within a minute of any deploy without needing a custom server entrypoint.
 
-**Safety**: Uses PostgreSQL advisory locks for queue processing across multiple instances.
+**Safety**: Overlapping runs are prevented by flags inside the process, not by a database lock, so run a single web instance.
 
 **Monitoring**:
 
@@ -291,7 +278,7 @@ The SMS scheduler is started lazily on the first hit to `/api/health` (self-heal
 curl https://your-domain.com/api/health
 ```
 
-Check `schedulerDetails.isRunning` in response.
+Check `checks.schedulerDetails.schedulerRunning` in the response.
 
 ## SSL Certificates
 
@@ -300,8 +287,8 @@ Certbot automatically renews certificates via cron job.
 ### Manual Renewal
 
 ```bash
-docker compose run --rm certbot renew
-docker compose restart nginx
+sudo certbot renew
+sudo systemctl reload nginx
 ```
 
 ### Certificate Locations
@@ -314,8 +301,8 @@ docker compose restart nginx
 ### Connection
 
 ```bash
-# Connect to production database
-docker exec -it matkassen-db psql -U matkassen -d matkassen
+# Connect to the database, with the container's own credentials
+sudo docker compose exec db bash -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
 ```
 
 ### Backups
@@ -357,17 +344,23 @@ pwgen -s 32 1
 
 **CRITICAL**: Store this passphrase securely. Backups cannot be restored without it.
 
-##### 2. Add to GitHub Secrets
+##### 2. Create Storage Credentials
 
-1. Go to repository **Settings → Secrets → Actions**
-2. Click **New repository secret**
-3. Name: `DB_BACKUP_PASSPHRASE`
-4. Value: Your generated passphrase
-5. Click **Add secret**
+In the Elastx dashboard, create Application Credentials under **Identity → Application Credentials**, and a Swift container for the backups.
 
-##### 3. Deploy Changes
+##### 3. Add to GitHub Secrets
 
-The passphrase is automatically exported to the production environment via CI/CD workflows (backups are disabled on staging).
+Under **Settings → Secrets → Actions**, add:
+
+- `DB_BACKUP_PASSPHRASE`: the passphrase from step 1
+- `OS_APPLICATION_CREDENTIAL_ID` and `OS_APPLICATION_CREDENTIAL_SECRET`: the credentials from step 2
+- `SWIFT_CONTAINER`: the name of the Swift container
+
+A production deploy stops if any of them is missing.
+
+##### 4. Deploy Changes
+
+The secrets are automatically exported to the production environment via CI/CD workflows (backups are disabled on staging).
 
 #### Manual Backup Trigger
 
@@ -390,16 +383,23 @@ This runs the nightly script inside the running `db-backup` container, with that
 
 ##### Restore Command
 
+**Before you start**, know that:
+
+- The script restores without a transaction and only drops objects that exist in the backup. If a later migration added a table that references an older one, the restore can stop halfway and leave the database incomplete. Take a fresh backup first (`sudo ENV_NAME=production ./scripts/backup-manage.sh test`), and check which migrations are newer than the backup.
+- SMS records created after the backup disappear, so messages that were already sent can be sent again when the app starts.
+
 Run this on the production server, with the backup container already up under the `backup` profile:
 
 ```bash
 # The passphrase is already in the running db-backup container's env
-# (from the host .env written by deploy.sh/update.sh) — no local export
-# needed. Just gate on the production marker.
-export ENV_NAME=production
+# (from the host .env.backup written by deploy.sh/update.sh) — no local export
+# needed. ENV_NAME=production is the script's production gate.
+
+# Stop the app so nothing writes to the database during the restore
+sudo docker compose stop web
 
 # Restore by filename (no path — the script fetches from Swift)
-./scripts/backup-restore.sh matkassen_backup_20250101_020000.dump.gpg
+sudo ENV_NAME=production ./scripts/backup-restore.sh matkassen_backup_20250101_020000.dump.gpg
 ```
 
 The list of available backups is printed when you run the script with no arguments.
@@ -417,15 +417,14 @@ The list of available backups is printed when you run the script with no argumen
 ##### Post-Restore Steps
 
 ```bash
-# 1. Verify application functionality
+# 1. Apply any migrations newer than the backup
+sudo docker compose run --rm --no-deps -T web pnpm run db:migrate
+
+# 2. Start the application again
+sudo docker compose start web
+
+# 3. Verify that it works
 curl https://your-domain.com/api/health
-
-# 2. Run migrations if schema changed
-cd ~/matkassen
-pnpm run db:migrate
-
-# 3. Restart application
-sudo docker compose restart web
 ```
 
 #### Passphrase Rotation
@@ -446,7 +445,7 @@ sudo docker compose restart web
 
 ##### Strategy A: Wait out retention (routine rotation)
 
-For a planned rotation, archive the old passphrase somewhere recoverable (password manager, sealed envelope in the office) and simply wait the 14-day Swift retention window. After that the last old-passphrase backup expires and every backup in Swift is readable with the new passphrase. This is the right approach for scheduled rotations.
+For a planned rotation, archive the old passphrase somewhere recoverable (password manager, sealed envelope in the office) and simply wait the 14-day Swift retention window. After that the last old-passphrase backup expires and every backup in Swift is readable with the new passphrase. Before discarding the old passphrase, list the backups (see [Monitoring](#monitoring)) and check that none are older than the rotation: an upload whose expiry header failed stays until it is deleted by hand. This is the right approach for scheduled rotations.
 
 ##### Strategy B: Re-encrypt in place (emergency rotation / suspected compromise)
 
@@ -561,34 +560,11 @@ Match the log output to one of these:
 
 ### Migrations
 
-Migrations run automatically on deployment via `docker-compose.yml`:
-
-```yaml
-command: sh -c "pnpm run db:migrate && pnpm start"
-```
+Deploys run `pnpm run db:migrate`: `update.sh` before it replaces the web container, `deploy.sh` after the services are up. See [deploy-window backward compatibility](database-guide.md#deploy-window-backward-compatibility).
 
 ## Nginx Configuration
 
-Located in `nginx/` directory:
-
-- `nginx.conf` - Main configuration
-- `default.conf` - Server blocks for staging/production
-
-### SSL Configuration
-
-```nginx
-server {
-    listen 443 ssl;
-    server_name your-domain.com;
-
-    ssl_certificate /etc/letsencrypt/live/your-domain.com/fullchain.pem;
-    ssl_certificate_key /etc/letsencrypt/live/your-domain.com/privkey.pem;
-
-    location / {
-        proxy_pass http://app:3000;
-    }
-}
-```
+Nginx runs on the host. `deploy.sh` generates its configuration from `nginx/nginx.conf.template` with `nginx/generate-nginx-config.sh` and installs `nginx/shared.conf` next to it; `update.sh` leaves both untouched. See [`nginx/README.md`](../nginx/README.md).
 
 ## Deployment Scripts
 
@@ -596,10 +572,10 @@ server {
 
 First-time deployment:
 
-- Sets up environment
-- Builds Docker images
-- Runs migrations
+- Sets up environment, Nginx and certificates
+- Pulls the images built by the workflow
 - Starts services
+- Runs migrations
 
 ### `update.sh`
 
@@ -627,21 +603,23 @@ Incremental updates:
 curl https://your-domain.com/api/health
 ```
 
-Returns:
+Returns, among other details:
 
 ```json
 {
-    "status": "ok",
-    "timestamp": "2025-10-18T12:00:00Z",
+    "status": "healthy",
+    "timestamp": "2026-01-01T12:00:00.000Z",
+    "service": "matkassen-web",
     "checks": {
-        "database": "connected",
-        "schedulerDetails": {
-            "isRunning": true,
-            "lastCheck": "2025-10-18T12:00:00Z"
-        }
+        "webServer": "ok",
+        "database": "ok",
+        "scheduler": "healthy",
+        "diskSpace": "ok"
     }
 }
 ```
+
+`status` is `degraded` (still HTTP 200) if the scheduler or disk check fails, and `unhealthy` (503) if the database is unreachable.
 
 ### Docker Health Checks
 
@@ -684,23 +662,16 @@ Jobs that retry on their own (`site`, `sms-scheduler`, `sms-reconciliation`) sen
 
 ### GitHub OAuth Setup
 
-Required environment variables:
+Set these as GitHub Secrets (see the [auth guide](auth-guide.md#github-oauth-configuration) for what they are):
 
-```bash
-NEXTAUTH_URL=https://your-domain.com
-NEXTAUTH_SECRET=random-string-min-32-chars
+- `AUTH_GITHUB_ID`, `AUTH_GITHUB_SECRET`, `AUTH_SECRET`
+- `AUTH_GITHUB_APP_ID`, `AUTH_GITHUB_APP_INSTALLATION_ID`, `AUTH_GITHUB_APP_PRIVATE_KEY`
 
-GITHUB_ID=your-oauth-app-client-id
-GITHUB_SECRET=your-oauth-app-client-secret
-
-GITHUB_APP_ID=your-github-app-id
-GITHUB_PRIVATE_KEY="-----BEGIN RSA PRIVATE KEY-----\n..."
-GITHUB_ORG_NAME=your-organization-name
-```
+`GITHUB_ORG` is set in the workflows and deploy scripts, and `AUTH_URL` is derived from the domain.
 
 ### Content Security Policy
 
-Configured in `next.config.ts`:
+Set in `middleware.ts`:
 
 - Reports violations to `/api/csp-report`
 - Logs for monitoring
@@ -719,7 +690,7 @@ Currently handled at Nginx level. Consider implementing:
 
 ```bash
 # Check logs
-docker compose logs app
+sudo docker compose logs web
 
 # Common issues:
 # - Missing environment variables (check .env file)
@@ -731,20 +702,20 @@ docker compose logs app
 
 ```bash
 # Check database is running
-docker compose ps db
+sudo docker compose ps db
 
-# Check connection from app
-docker compose exec app sh -c 'psql $DATABASE_URL -c "SELECT 1"'
+# Check that the app reaches it (checks.database should be "ok")
+curl https://your-domain.com/api/health
 ```
 
 ### SSL Certificate Issues
 
 ```bash
 # Check certificate expiry
-docker compose run --rm certbot certificates
+sudo certbot certificates
 
 # Force renewal
-docker compose run --rm certbot renew --force-renewal
+sudo certbot renew --force-renewal
 ```
 
 ### Out of Disk Space

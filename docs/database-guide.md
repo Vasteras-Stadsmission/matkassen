@@ -121,48 +121,46 @@ This runs all pending migrations against the database.
 
 ```bash
 # Check schema in PostgreSQL
-docker exec -it matkassen-db psql -U matkassen -d matkassen -c "\d households"
+docker compose -f docker-compose.dev.yml exec db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "\d households"'
 ```
 
 ## Deploy-Window Backward Compatibility
 
-Schema migrations run _during_ deployment, while nginx keeps serving
-traffic from the new web container. There is a window — from when the
-new container becomes healthy until `drizzle-kit migrate` finishes —
-where the new code runs against the old schema. This window can be up
-to 5 minutes for slow migrations (the timeout in `update.sh`).
+Schema migrations run _during_ deployment. `update.sh` migrates the database
+first and replaces the web container afterwards, so the **old code runs against
+the new schema** from the migration until the container is replaced.
 
-**Rule: every migration must be compatible with the code that can run during
-the deploy window.** In the current deployment flow that means the new web
-container can run against the old schema until migrations finish.
+**Rule: every migration must be compatible with the code that is already
+running.**
 
 Safe in a single migration:
 
-- Add a new column that is nullable, or has a default value
+- Add a new column that is nullable, or has a default value. The new code can
+  use it in the same deploy
 - Add a new table, index, function, or view
-- Drop a column if the new code in the same deploy no longer reads or writes it
-  and no old web containers continue serving traffic in parallel
+- Drop a column or table that the running release already neither reads nor
+  writes
 
 Will break users mid-deploy if shipped in a single migration:
 
-- Add a column that the new code reads before the migration has run, unless the
-  code tolerates it missing
-- Add `NOT NULL` to an existing column without a default
-- Change a column's type (`ALTER COLUMN ... TYPE`)
-- Drop or rename a table or column while any concurrently serving code still
-  references it
+- Drop or rename a table or column that the running release still uses, even if
+  the new code in the same deploy does not
+- Add a `NOT NULL` column without a default, or `NOT NULL` to an existing column
+  that the running release may leave empty
+- Change a column's type (`ALTER COLUMN ... TYPE`) in a way the running release
+  cannot handle
 
 Destructive migrations also reduce rollback safety: once a column or table is
-dropped, rolling back to older code that still references it can fail. If a fast
-rollback to the previous deploy must remain safe, use the **expand → migrate →
-contract** pattern across two deploys:
+dropped, rolling back to older code that still references it can fail. Use the
+**expand → migrate → contract** pattern across separate deploys:
 
 1. **Expand:** add the new column/table alongside the old one. Code
    reads old, writes both. Deploy.
 2. **Migrate (data):** backfill the new column from the old one. Run
    as a separate migration or background job once expand is in prod.
-3. **Contract:** switch code to read the new, stop writing the old,
-   then drop the old in a follow-up migration. Deploy.
+3. **Switch:** change the code to read the new and stop using the old. If the
+   old column is `NOT NULL` without a default, relax that here. Deploy.
+4. **Contract:** once that release is running, drop the old in a later deploy.
 
 This rule is enforced socially today; a future PR may add a CI guard
 that greps generated SQL for destructive DDL. The corresponding
@@ -320,23 +318,6 @@ export const parcels = pgTable(
 );
 ```
 
-## PostgreSQL Advisory Locks
-
-For background job processing (SMS scheduler):
-
-```typescript
-import { db } from "@/app/db/drizzle";
-import { sql } from "drizzle-orm";
-
-// Acquire lock (returns true if successful)
-const lockAcquired = await db.execute(sql`SELECT pg_try_advisory_lock(123456)`);
-
-// Release lock
-await db.execute(sql`SELECT pg_advisory_unlock(123456)`);
-```
-
-**Used in**: `app/utils/scheduler.ts` - SMS scheduler (prevents duplicate processing across instances)
-
 ## Environment Variables
 
 ```bash
@@ -344,13 +325,7 @@ await db.execute(sql`SELECT pg_advisory_unlock(123456)`);
 DATABASE_URL=postgresql://user:password@localhost:5440/dbname
 ```
 
-Required in:
-
-1. `.env` (local development)
-2. `.env.example` (documentation)
-3. GitHub Secrets (if sensitive)
-4. CI/CD workflows (see deployment guide)
-5. Deploy scripts (`deploy.sh`, `update.sh`)
+On the servers, `deploy.sh` and `update.sh` build it from the `POSTGRES_*` secrets.
 
 ## Troubleshooting
 
@@ -358,7 +333,7 @@ Required in:
 
 ```bash
 # Check migration history
-docker exec -it matkassen-db psql -U matkassen -d matkassen -c "SELECT * FROM drizzle_migrations"
+docker compose -f docker-compose.dev.yml exec db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT * FROM drizzle.__drizzle_migrations"'
 
 # Rollback (manual)
 # Edit migrations table to remove failed migration
@@ -403,10 +378,10 @@ For local development and testing:
 
 ```bash
 # Backup
-docker exec matkassen-db pg_dump -U matkassen matkassen > backup.sql
+docker compose -f docker-compose.dev.yml exec -T db sh -c 'pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB"' > backup.sql
 
 # Restore
-docker exec -i matkassen-db psql -U matkassen matkassen < backup.sql
+docker compose -f docker-compose.dev.yml exec -T db sh -c 'psql -U "$POSTGRES_USER" "$POSTGRES_DB"' < backup.sql
 ```
 
 ### Production (Encrypted with GPG) 🔒
@@ -417,35 +392,42 @@ Production backups are encrypted with symmetric AES256 GPG before they leave the
 
 **⚠️ WARNING:** This will **REPLACE ALL DATA** in the target database.
 
+**Before you start**, know that:
+
+- The script restores without a transaction and only drops objects that exist in the backup. If a later migration added a table that references an older one, the restore can stop halfway and leave the database incomplete. Take a fresh backup first (`sudo ENV_NAME=production ./scripts/backup-manage.sh test`), and check which migrations are newer than the backup.
+- SMS records created after the backup disappear, so messages that were already sent can be sent again when the app starts.
+
 ```bash
 # 1. SSH to production server
 ssh matkassen-production
 cd ~/matkassen
 
-# 2. Gate the restore on the production marker. The passphrase is
-#    already in the db-backup container's env via docker-compose.backup.yml
+# 2. ENV_NAME=production on each command below is the script's production
+#    gate. The passphrase is already in the db-backup container's env via docker-compose.backup.yml
 #    — no local export needed.
-export ENV_NAME=production
 
 # 3. List available backups
-./scripts/backup-restore.sh
+sudo ENV_NAME=production ./scripts/backup-restore.sh
 # (running with no arg prints the last 20 backups in Swift)
 
-# 4. Restore by filename — the script downloads from Swift and prompts y/N
-./scripts/backup-restore.sh matkassen_backup_20250101_020000.dump.gpg
+# 4. Stop the app so nothing writes to the database during the restore
+sudo docker compose stop web
+
+# 5. Restore by filename — the script downloads from Swift and prompts y/N
+sudo ENV_NAME=production ./scripts/backup-restore.sh matkassen_backup_20250101_020000.dump.gpg
 ```
 
 #### Post-Restore Steps
 
 ```bash
-# 1. Verify application health
+# 1. Apply any migrations newer than the backup
+sudo docker compose run --rm --no-deps -T web pnpm run db:migrate
+
+# 2. Start the application again
+sudo docker compose start web
+
+# 3. Verify application health
 curl https://matcentralen.com/api/health
-
-# 2. Run pending migrations (if schema changed)
-pnpm run db:migrate
-
-# 3. Restart application containers
-docker compose restart web
 
 # 4. Sanity-check critical flows: login, households list, create parcel
 ```

@@ -205,7 +205,7 @@ Before deploying any feature:
 - [ ] All `/api/admin/*` routes use `authenticateAdminRequest()`
 - [ ] `pnpm run validate` passes (enforces security patterns)
 - [ ] No hardcoded credentials in code
-- [ ] Environment variables added to all 5 required places (see deployment guide)
+- [ ] Environment variables added to all required places (see deployment guide)
 
 ## Common Mistakes
 
