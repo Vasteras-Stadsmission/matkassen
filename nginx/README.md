@@ -42,13 +42,13 @@ Both local and production configs are generated from the same template (`nginx.c
 1. Edit `nginx.conf.template` with your changes
 2. Run `./nginx/generate-nginx-config.sh local` to update local config
 3. Test your changes locally with Docker Compose
-4. Deploy to production (which will automatically generate production config)
+4. Apply it on the server by hand. Only the first-time `deploy.sh` installs the production config; routine deploys (`update.sh`) leave Nginx untouched
 
 ## Environment Variables Used
 
 | Variable              | Local Value  | Production Value                        |
 | --------------------- | ------------ | --------------------------------------- |
-| `NGINX_PORT`          | `80`         | `443`                                   |
+| `NGINX_PORT`          | `8080`       | `443`                                   |
 | `SSL_PARAMS`          | _(empty)_    | ` ssl`                                  |
 | `SERVER_NAMES`        | `localhost`  | `matcentralen.com www.matcentralen.com` |
 | `NEXTJS_UPSTREAM`     | `nextjs`     | `localhost`                             |

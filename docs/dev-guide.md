@@ -2,7 +2,9 @@
 
 ## Project Overview
 
-Next.js 15 admin tool for managing food parcel distribution. **Production-ready, not yet released**. Pre-release status means no backwards compatibility concerns.
+Next.js 16 admin tool for managing food parcel distribution.
+
+**In production with real household data**, so every migration must be backward compatible: the running version keeps serving traffic while a deploy migrates the database. See [deploy-window backward compatibility](database-guide.md#deploy-window-backward-compatibility).
 
 ## Quick Start
 
@@ -32,11 +34,11 @@ App runs at http://localhost:3000
 
 ## Tech Stack
 
-- **Framework**: Next.js 15 App Router (TypeScript strict mode)
+- **Framework**: Next.js 16 App Router (TypeScript strict mode)
 - **Database**: PostgreSQL with Drizzle ORM
 - **Styling**: Mantine v8 + Tailwind CSS (via PostCSS)
 - **i18n**: `next-intl` with Swedish (sv) default, English (en) support
-- **Auth**: NextAuth v5 with GitHub OAuth + GitHub App for org membership
+- **Auth**: NextAuth v5 with GitHub OAuth (sign-in and org membership check) + GitHub App (daily org sync)
 - **Deployment**: Docker Compose with Nginx reverse proxy, Certbot SSL
 
 ## Project Structure
@@ -234,7 +236,9 @@ import { Button } from "@mantine/core";
 
 The SMS scheduler is started lazily on the first hit to `/api/health` (self-healing path in `app/api/health/route.ts`). The Docker container's `HEALTHCHECK` polls that route every 30 seconds, so the scheduler is running within a minute of any deploy.
 
-Uses PostgreSQL advisory locks for queue processing safety across multiple instances.
+Overlapping runs are prevented by flags inside the process, not by a database lock, so run a single web instance.
+
+The scheduler starts only in production builds, so it does not run under `pnpm run dev`. Use `pnpm run preview:production` to try it.
 
 ## Logging
 
@@ -369,12 +373,9 @@ docker compose -f docker-compose.dev.yml logs db
 ### TypeScript Errors After Schema Changes
 
 ```bash
-# Regenerate Drizzle types
-pnpm run db:generate
-
-# Rebuild TypeScript
+# Drizzle types come straight from schema.ts; clear stale Next.js types
 rm -rf .next
-pnpm run dev
+pnpm run typecheck
 ```
 
 ## Related Documentation

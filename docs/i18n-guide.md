@@ -298,7 +298,7 @@ export default async function ParcelPage({
 
 URL structure:
 
-- `/p/abc12345` - Default (Swedish)
+- `/p/abc12345` - The household's language, else the browser's, else English
 - `/p/abc12345?lang=en` - English
 - `/p/abc12345?lang=ar` - Arabic
 
