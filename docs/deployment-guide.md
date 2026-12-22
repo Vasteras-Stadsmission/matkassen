@@ -379,14 +379,17 @@ This runs the nightly script inside the running `db-backup` container, with that
 
 - **Interactive `y/N` confirmation** before any data is touched
 - **Filename must end in `.dump.gpg`** — older unencrypted backups are not supported
-- **Database will be completely replaced** with backup data (`pg_restore --clean --if-exists`)
+- **Database will be completely replaced** with backup data, except the SMS log
+- **All or nothing**: a restore that fails leaves the database unchanged
 
 ##### Restore Command
 
 **Before you start**, know that:
 
-- The script restores without a transaction and only drops objects that exist in the backup. If a later migration added a table that references an older one, the restore can stop halfway and leave the database incomplete. Take a fresh backup first (`sudo ENV_NAME=production ./scripts/backup-manage.sh test`), and check which migrations are newer than the backup.
-- SMS records created after the backup disappear, so messages that were already sent can be sent again when the app starts.
+- The restore runs in one transaction. If it fails, the database is exactly as it was before. If it succeeds, nothing entered after the backup is left, so take a fresh backup first as the way back (`sudo ENV_NAME=production ./scripts/backup-manage.sh test`).
+- Tables and types added by migrations newer than the backup are removed too. The post-restore steps add them again, empty.
+- Sent SMS are the exception: the script carries them over in `outgoing_sms`, so the scheduler doesn't send again what went out after the backup. It prints how many it kept. A `WARNING:  SMS log` line means that some or all could not be kept, for example on a new server with an empty database; households may then get a second message.
+- Parcels booked, rescheduled or cancelled after the backup are back as they were. SMS sending starts within a minute of the app starting, based on that older data: reminders not yet sent go out with the old times, and a household whose next parcel was booked after the backup can be told that its parcels have ended. Households that already got a changed time or a cancellation keep that message, so contact them or make the change again.
 
 Run this on the production server, with the backup container already up under the `backup` profile:
 
@@ -409,7 +412,7 @@ The list of available backups is printed when you run the script with no argumen
 1. Validates filename is `.dump.gpg` and `ENV_NAME=production`. The passphrase comes from the running `db-backup` container's env (`docker-compose.backup.yml`), not the caller's shell — no local export needed.
 2. Prompts for interactive `y/N` confirmation.
 3. Inside the `db-backup` container, downloads the encrypted file from Swift to tmpfs.
-4. Streams `gpg --decrypt | pg_restore --clean --if-exists` so the decrypted dump never lands on disk.
+4. In one transaction: sets the SMS log aside, empties the database, streams `gpg --decrypt | pg_restore | psql` so the decrypted dump never lands on disk, and puts the SMS log back. It commits only if every step succeeded.
 5. Cleans up the encrypted download from tmpfs.
 
 **Note**: `pg_restore` runs single-threaded (no `--jobs`) because parallel restore needs a seekable file, and we deliberately avoid writing the decrypted dump to disk. For matkassen-scale data this is well under the time we'd ever care about.

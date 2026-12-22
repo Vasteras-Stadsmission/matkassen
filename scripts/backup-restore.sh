@@ -6,8 +6,9 @@
 #
 # Filename must end in .dump.gpg (the format produced by backup-db.sh).
 # The script downloads the encrypted backup from Swift to the backup
-# container's tmpfs, then streams gpg --decrypt | pg_restore so the
-# decrypted dump never lands on disk.
+# container's tmpfs, then streams gpg --decrypt | pg_restore | psql so the
+# decrypted dump never lands on disk. Everything runs in one transaction: a
+# restore that fails leaves the database as it was.
 
 set -euo pipefail
 
@@ -74,6 +75,118 @@ case "$REPLY" in
     *) echo "Restoration cancelled."; exit 0;;
 esac
 
+# Runs before the backup, in the same transaction. Sets aside the SMS that went
+# out ("sending" may have), as JSON, which survives dropping the table's enum
+# types. Then empties the database. pg_restore --clean cannot do that: it drops
+# only what the backup holds, and a newer table that references an older one
+# blocks it. The public schema itself stays, since its default privileges give
+# other roles access to the restored tables.
+read -r -d '' SQL_BEFORE <<'SQL' || true
+BEGIN;
+SET LOCAL lock_timeout = '30s';
+SET LOCAL client_min_messages = warning;
+CREATE TEMP TABLE sent_sms (record jsonb) ON COMMIT DROP;
+DO $$
+DECLARE
+    command text;
+BEGIN
+    IF to_regclass('public.outgoing_sms') IS NOT NULL THEN
+        INSERT INTO sent_sms
+        SELECT to_jsonb(sms) FROM public.outgoing_sms sms WHERE status IN ('sent', 'sending');
+    END IF;
+
+    -- Tables come before sequences and types before functions, since a table's
+    -- own sequence and a range type's own functions go with them.
+    FOR command IN
+        SELECT drops.command
+        FROM (
+            SELECT 1 AS step, format('DROP SCHEMA %I CASCADE', nspname) AS command
+            FROM pg_namespace
+            WHERE nspname !~ '^pg_' AND nspname NOT IN ('public', 'information_schema')
+            UNION ALL
+            SELECT 2, format('DROP EXTENSION IF EXISTS %I CASCADE', extname)
+            FROM pg_extension
+            WHERE extname <> 'plpgsql'
+            UNION ALL
+            SELECT CASE relkind WHEN 'S' THEN 4 ELSE 3 END,
+                format('DROP %s IF EXISTS public.%I CASCADE',
+                    CASE relkind WHEN 'v' THEN 'VIEW' WHEN 'm' THEN 'MATERIALIZED VIEW' WHEN 'S' THEN 'SEQUENCE' ELSE 'TABLE' END,
+                    relname)
+            FROM pg_class
+            WHERE relnamespace = 'public'::regnamespace AND relkind IN ('r', 'p', 'v', 'm', 'S')
+            UNION ALL
+            SELECT 5, format('DROP TYPE IF EXISTS public.%I CASCADE', typname)
+            FROM pg_type
+            WHERE typnamespace = 'public'::regnamespace
+                AND (typtype IN ('e', 'd', 'r') OR typrelid IN (SELECT oid FROM pg_class WHERE relkind = 'c'))
+            UNION ALL
+            SELECT 6, format('DROP ROUTINE IF EXISTS public.%I(%s) CASCADE', proname, pg_get_function_identity_arguments(oid))
+            FROM pg_proc
+            WHERE pronamespace = 'public'::regnamespace
+        ) drops
+        ORDER BY drops.step
+    LOOP
+        EXECUTE command;
+    END LOOP;
+END
+$$;
+SQL
+
+# Runs after the backup. The scheduler decides what to send from outgoing_sms,
+# so with only the backup's rows it would send again what went out since. Unsent
+# SMS are left out: they may announce a change the restore has undone, and the
+# scheduler creates the reminders that are still due.
+read -r -d '' SQL_AFTER <<'SQL' || true
+-- The tables have no statistics yet, and a scan per record takes minutes.
+SET LOCAL enable_seqscan = off;
+DO $$
+DECLARE
+    sms jsonb;
+    kept integer := 0;
+    failed integer := 0;
+    reason text;
+BEGIN
+    -- Fails, and so rolls back, if the file is not a backup of this application.
+    PERFORM FROM public.households LIMIT 1;
+
+    FOR sms IN SELECT record FROM pg_temp.sent_sms LOOP
+        CONTINUE WHEN NOT EXISTS (SELECT FROM public.households WHERE id = sms->>'household_id');
+        CONTINUE WHEN sms->>'status' = 'sending' AND EXISTS (
+            SELECT FROM public.outgoing_sms
+            WHERE idempotency_key = sms->>'idempotency_key' AND status = 'sent'
+        );
+        -- An earlier restore may have cleared the parcel that this backup has.
+        sms := sms || jsonb_build_object('parcel_id', (
+            SELECT id FROM public.food_parcels
+            WHERE id = coalesce(
+                sms->>'parcel_id',
+                (SELECT parcel_id FROM public.outgoing_sms WHERE id = sms->>'id')
+            )
+        ));
+        -- A row the backup's older schema cannot hold must not stop the restore.
+        BEGIN
+            DELETE FROM public.outgoing_sms
+            WHERE id = sms->>'id' OR idempotency_key = sms->>'idempotency_key';
+            INSERT INTO public.outgoing_sms
+            SELECT * FROM jsonb_populate_record(NULL::public.outgoing_sms, sms);
+            kept := kept + 1;
+        EXCEPTION WHEN data_exception OR integrity_constraint_violation THEN
+            failed := failed + 1;
+            reason := SQLERRM;
+        END;
+    END LOOP;
+
+    RAISE INFO 'SMS log: kept % sent messages from before the restore', kept;
+    IF failed > 0 THEN
+        RAISE WARNING 'SMS log: % sent messages could not be kept and may be sent again: %', failed, reason;
+    ELSIF kept = 0 THEN
+        RAISE WARNING 'SMS log: nothing to keep, so messages sent after the backup may be sent again';
+    END IF;
+END
+$$;
+COMMIT;
+SQL
+
 echo "Restoring database from Object Store..."
 
 # The container already has DB_BACKUP_PASSPHRASE in its env via
@@ -87,6 +200,7 @@ EXEC_ENV_ARGS=(-e "BACKUP_FILENAME=$BACKUP_FILENAME")
 if [ -n "${POSTGRES_DB:-}" ]; then
     EXEC_ENV_ARGS+=(-e "POSTGRES_DB=$POSTGRES_DB")
 fi
+EXEC_ENV_ARGS+=(-e "SQL_BEFORE=$SQL_BEFORE" -e "SQL_AFTER=$SQL_AFTER")
 # Use bash explicitly rather than sh. On Alpine, /bin/sh is BusyBox ash,
 # which supports the process-substitution / `builtin printf` patterns
 # below only via ASH_BASH_COMPAT. The image has bash installed, so
@@ -119,30 +233,31 @@ $COMPOSE_CMD $COMPOSE_FILES --profile backup exec \
     rclone copyto "${SRC_PATH}${FILE}" "$DOWNLOAD_FILE" --retries=3
 
     echo "Decrypting and restoring (streaming, no plaintext on disk)..."
-    # Decrypt to stdout, pipe straight into pg_restore. No --jobs because
-    # parallel restore needs a seekable file; we accept slower restore in
-    # exchange for never writing the decrypted dump to disk.
-    # --exit-on-error: a broken restore must fail immediately, not limp
-    # through partial DDL/COPY and leave the target DB half-restored.
-    # This matters most here because the target is usually prod.
+    # No --jobs because parallel restore needs a seekable file; we accept a
+    # slower restore in exchange for never writing the decrypted dump to disk.
+    # SQL_AFTER holds the COMMIT and is sent only once gpg and pg_restore have
+    # both succeeded; without it psql disconnects and PostgreSQL rolls back.
     # Passphrase via `builtin printf | --passphrase-fd 0` rather than
     # herestring — anonymous pipe, no $TMPDIR spill. `builtin` forces
     # the bash builtin even if printf is shadowed.
-    builtin printf "%s" "$DB_BACKUP_PASSPHRASE" \
-        | gpg --decrypt --batch --quiet --passphrase-fd 0 --pinentry-mode loopback \
-            "$DOWNLOAD_FILE" \
-        | pg_restore \
-            -h "$POSTGRES_HOST" \
-            -U "$POSTGRES_USER" \
-            -d "$POSTGRES_DB" \
-            --no-password \
-            --no-owner \
-            --no-privileges \
-            --clean \
-            --if-exists \
-            --exit-on-error
+    {
+        printf "%s\n" "$SQL_BEFORE" \
+            && builtin printf "%s" "$DB_BACKUP_PASSPHRASE" \
+            | gpg --decrypt --batch --quiet --passphrase-fd 0 --pinentry-mode loopback \
+                "$DOWNLOAD_FILE" \
+            | pg_restore --file=- --no-owner --no-privileges --exit-on-error \
+            && printf "%s\n" "$SQL_AFTER"
+    } | psql \
+        -h "$POSTGRES_HOST" \
+        -U "$POSTGRES_USER" \
+        -d "$POSTGRES_DB" \
+        --no-password \
+        --no-psqlrc \
+        --quiet \
+        --output=/dev/null \
+        --set=ON_ERROR_STOP=1 \
+        || { echo "Restore failed and was rolled back; the database is unchanged. If the connection to PostgreSQL was lost, check the data before starting web."; exit 1; }
 '
 
 echo "Database restoration completed successfully."
-echo "Note: Ensure the application was stopped during restore to avoid connections."
-echo "If you paused the app manually, remember to start it again."
+echo "Next: apply the migrations newer than the backup, then start web (docs/deployment-guide.md)."

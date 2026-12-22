@@ -394,8 +394,10 @@ Production backups are encrypted with symmetric AES256 GPG before they leave the
 
 **Before you start**, know that:
 
-- The script restores without a transaction and only drops objects that exist in the backup. If a later migration added a table that references an older one, the restore can stop halfway and leave the database incomplete. Take a fresh backup first (`sudo ENV_NAME=production ./scripts/backup-manage.sh test`), and check which migrations are newer than the backup.
-- SMS records created after the backup disappear, so messages that were already sent can be sent again when the app starts.
+- The restore runs in one transaction. If it fails, the database is exactly as it was before. If it succeeds, nothing entered after the backup is left, so take a fresh backup first as the way back (`sudo ENV_NAME=production ./scripts/backup-manage.sh test`).
+- Tables and types added by migrations newer than the backup are removed too. The post-restore steps add them again, empty.
+- Sent SMS are the exception: the script carries them over in `outgoing_sms`, so the scheduler doesn't send again what went out after the backup. It prints how many it kept. A `WARNING:  SMS log` line means that some or all could not be kept, for example on a new server with an empty database; households may then get a second message.
+- Parcels booked, rescheduled or cancelled after the backup are back as they were. SMS sending starts within a minute of the app starting, based on that older data: reminders not yet sent go out with the old times, and a household whose next parcel was booked after the backup can be told that its parcels have ended. Households that already got a changed time or a cancellation keep that message, so contact them or make the change again.
 
 ```bash
 # 1. SSH to production server
