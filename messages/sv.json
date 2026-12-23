@@ -85,6 +85,11 @@
             "support": "Har du fortfarande problem? Kontakta din organisationsadministratör."
         }
     },
+    "notFound": {
+        "title": "Sidan finns inte",
+        "description": "Länken kan vara felaktig, eller så har sidan tagits bort.",
+        "home": "Till startsidan"
+    },
     "help": {
         "title": "Hjälp",
         "subtitle": "Manualer och vägledningar för personal. Välj ett ämne nedan för att läsa.",

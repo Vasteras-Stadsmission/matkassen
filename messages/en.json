@@ -111,6 +111,11 @@
             "support": "Still having trouble? Contact your organization administrator."
         }
     },
+    "notFound": {
+        "title": "Page not found",
+        "description": "The link may be wrong, or the page may have been removed.",
+        "home": "Go to the start page"
+    },
     "help": {
         "title": "Help",
         "subtitle": "Manuals and guides for staff. Pick a topic below to read it.",
