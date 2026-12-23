@@ -1,7 +1,7 @@
 #!/bin/bash
 
 # Migrates a throwaway PostgreSQL of the version in docker-compose.yml with the
-# real app image, then starts the server on it. Needs only Docker:
+# real app image, then starts the server on it. Needs Docker and jq:
 #
 #   docker build -t matkassen-app:ci .
 #   ./__tests__/scripts/app-image.postgres.sh matkassen-app:ci
@@ -79,12 +79,13 @@ check "an empty database gets every migration but the last" "$(migrate "$WORK/be
 check "a database one migration behind gets the last" "$(migrate)" "ok $TOTAL"
 check "an up-to-date database gets nothing" "$(migrate)" "ok $TOTAL"
 check "a failing migration fails the command" "$(migrate "$WORK/broken")" "failed $TOTAL"
+check "it fails on the broken statement" "$(grep -c 'relation "no_such_table" does not exist' "$WORK/log" | sed 's/^[1-9].*/yes/')" "yes"
 check "a failing migration is rolled back" "$(sql "SELECT to_regclass('half_done') IS NULL")" "t"
 
 docker run -d --name "$RUN-web" "${APP_ARGS[@]}" "$APP_IMAGE" >/dev/null
 # The first health check starts the scheduler.
 for attempt in $(seq 1 60); do
-    docker exec "$RUN-web" curl -fsS http://localhost:3000/api/health >"$WORK/health" 2>/dev/null && break
+    docker exec "$RUN-web" curl -fsS -m 5 http://localhost:3000/api/health >"$WORK/health" 2>/dev/null && break
     [ "$attempt" -lt 60 ] || echo '{}' >"$WORK/health"
     sleep 0.5
 done
@@ -97,7 +98,7 @@ check "the server runs on the image's own node_modules" \
 # The help pages are what loads jsdom. An invalid session gets past the middleware, which only
 # looks for the cookie, so the page's modules load before it turns the visitor away.
 COOKIE=$(sed -n 's/^export const SESSION_COOKIE_NAME = "\(.*\)";$/\1/p' app/utils/auth/session-cookie.ts)
-HELP=$(docker exec "$RUN-web" curl -s -o /dev/null -w '%{http_code}' -H "Cookie: $COOKIE=invalid" \
+HELP=$(docker exec "$RUN-web" curl -s -m 20 -o /dev/null -w '%{http_code}' -H "Cookie: $COOKIE=invalid" \
     http://localhost:3000/sv/help/overview || true)
 docker logs "$RUN-web" >"$WORK/log" 2>&1
 check "the help pages find their modules" "$HELP" "200"
