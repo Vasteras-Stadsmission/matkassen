@@ -284,7 +284,8 @@ must remain restricted to root and the existing privileged operator accounts.
 
 ## Local development and remote analysis
 
-Local Docker development still uses Compose output:
+Application logs are in the terminal that runs `pnpm run dev`. PostgreSQL logs come
+from Compose:
 
 ```bash
 docker compose -f docker-compose.dev.yml logs -f

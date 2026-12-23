@@ -4,6 +4,7 @@
  * Consumed by:
  *   - instrumentation.ts                   (startup validation, throws on typo)
  *   - app/db/drizzle.ts                    (postgres-js, option form)
+ *   - scripts/migrate.mjs                  (postgres-js, option form)
  *   - drizzle.config.ts                    (pg via drizzle-kit, URL form)
  *   - scripts/backfill-user-profiles.mjs   (pg direct, URL form)
  *

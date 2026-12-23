@@ -80,38 +80,20 @@ jobs:
                   TZ: Europe/Stockholm
               run: pnpm test:integration
 
-    # Job 3: Build application (with Next.js cache)
+    # Job 3: Build the production image, which includes the Next.js build, and run it
     build:
         runs-on: ubuntu-latest
         steps:
             - name: Checkout repository
               uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-            - name: Setup pnpm
-              uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-
-            - name: Setup Node.js
-              uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
               with:
-                  node-version-file: .nvmrc
-                  cache: "pnpm"
+                  persist-credentials: false
 
-            - name: Install dependencies
-              run: pnpm install --frozen-lockfile
+            - name: Build production application image
+              run: docker build --pull -t matkassen-app:ci .
 
-            - name: Cache Next.js build
-              uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-              with:
-                  path: ${{ github.workspace }}/.next/cache
-                  key: nextjs-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
-                  restore-keys: |
-                      nextjs-${{ runner.os }}-
-
-            - name: Build
-              env:
-                  GITHUB_ORG: "vasteras-stadsmission"
-                  LOG_LEVEL: "error"
-              run: pnpm run build
+            - name: Test migrations and server startup
+              run: ./__tests__/scripts/app-image.postgres.sh matkassen-app:ci
 
     # Job 4: Infrastructure checks (nginx, migrations)
     checks:
@@ -171,7 +153,7 @@ jobs:
                   fi
                   echo "Migration files are up to date with schema."
 
-    # Job 5: Build affected Docker images and validate Compose persistence.
+    # Job 5: Build the other affected Docker images and validate Compose persistence.
     # This job always exists so it can be a required check without path-filtered
     # workflows getting stuck in a pending state when no Docker inputs changed.
     docker:
@@ -191,8 +173,6 @@ jobs:
               run: |
                   set -euo pipefail
 
-                  app=false
-                  dev=false
                   backup=false
                   nginx=false
                   compose=false
@@ -201,26 +181,12 @@ jobs:
                       echo "Changed: ${file}"
                       case "$file" in
                           .github/workflows/build.yml)
-                              app=true
-                              dev=true
                               backup=true
                               nginx=true
                               compose=true
                               ;;
                           .dockerignore)
-                              app=true
-                              dev=true
                               backup=true
-                              ;;
-                          Dockerfile|docker-entrypoint.sh|drizzle.config.ts|app/db/database-ssl.cjs|migrations/*|public/*)
-                              app=true
-                              ;;
-                          Dockerfile.dev)
-                              dev=true
-                              ;;
-                          package.json|pnpm-lock.yaml)
-                              app=true
-                              dev=true
                               ;;
                           Dockerfile.db-backup|scripts/backup-db.sh|scripts/backup-restore.sh|__tests__/scripts/backup-restore.postgres.sh)
                               backup=true
@@ -242,13 +208,11 @@ jobs:
                   done < <(git diff --no-renames --name-only -z "${BASE_SHA}...${HEAD_SHA}")
 
                   images=false
-                  if [[ "$app" == true || "$dev" == true || "$backup" == true || "$nginx" == true ]]; then
+                  if [[ "$backup" == true || "$nginx" == true ]]; then
                       images=true
                   fi
 
                   {
-                      echo "app=${app}"
-                      echo "dev=${dev}"
                       echo "backup=${backup}"
                       echo "nginx=${nginx}"
                       echo "compose=${compose}"
@@ -261,44 +225,6 @@ jobs:
               with:
                   # The runner is thrown away, so removing the builder only costs time.
                   cleanup: false
-
-            - name: Build production application image
-              if: steps.changes.outputs.app == 'true'
-              uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-              with:
-                  context: .
-                  file: Dockerfile
-                  load: true
-                  push: false
-                  pull: true
-                  provenance: false
-                  tags: matkassen-app:ci
-                  github-token: ""
-                  cache-from: type=gha,scope=ci-app
-                  cache-to: type=gha,mode=max,scope=ci-app
-
-            - name: Smoke-test production application image
-              if: steps.changes.outputs.app == 'true'
-              run: docker run --rm --network none --entrypoint node matkassen-app:ci --version
-
-            - name: Build development image
-              if: steps.changes.outputs.dev == 'true'
-              uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-              with:
-                  context: .
-                  file: Dockerfile.dev
-                  load: true
-                  push: false
-                  pull: true
-                  provenance: false
-                  tags: matkassen-dev:ci
-                  github-token: ""
-                  cache-from: type=gha,scope=ci-dev
-                  cache-to: type=gha,mode=max,scope=ci-dev
-
-            - name: Smoke-test development image
-              if: steps.changes.outputs.dev == 'true'
-              run: docker run --rm --network none --entrypoint node matkassen-dev:ci --version
 
             - name: Build database backup image
               if: steps.changes.outputs.backup == 'true'

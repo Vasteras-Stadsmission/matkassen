@@ -94,7 +94,7 @@ redirects, and unauthenticated admin rejection. Nginx, journald, Docker host
 configuration, and database recovery are deliberately outside routine
 application deployment.
 
-Each deploy pulls new immutable `sha-*` images (about 1.5 GB for the app and
+Each deploy pulls new immutable `sha-*` images (about 0.3 GB for the app and
 0.36 GB for the backup scheduler), so `update.sh` bounds what stays on disk.
 Before pulling, and again after a successful deploy, it keeps per repository:
 
