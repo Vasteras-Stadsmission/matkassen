@@ -61,10 +61,14 @@ export default defineConfig(({ mode }) => ({
                     setupFiles: ["__tests__/integration/setup.ts"],
                     include: ["__tests__/**/*.integration.test.{js,mjs,cjs,ts,mts,cts,jsx,tsx}"],
                     exclude: ["node_modules", "dist", ".next"],
-                    // Integration tests run serially to avoid PGlite conflicts
+                    // Each file gets its own process, and with it its own in-memory PGlite
+                    // (see __tests__/db/test-db.ts), so files can run in parallel.
                     pool: "forks",
-                    // Use fileParallelism: false to ensure test files run sequentially (Vitest 4)
-                    fileParallelism: false,
+                    // One per vCPU on a GitHub runner. Vitest's default, cores - 1, would take
+                    // nearly the whole laptop while the pre-push hook also runs validate.
+                    maxWorkers: 4,
+                    // Vitest rejects projects with different maxWorkers in the same group.
+                    sequence: { groupOrder: 1 },
                     server: {
                         deps: {
                             inline: ["next-auth", "next/server", "@auth/core"],

@@ -49,7 +49,8 @@ beforeAll(async () => {
     // getTestDb() uses a singleton pattern - the second call simply returns the
     // already-initialized instance.
     await getTestDb();
-});
+    // Every migration runs here, which takes seconds when files in parallel use all CPUs.
+}, 30_000);
 
 afterEach(async () => {
     // Reset SMS gateway to production default (prevents test pollution)
