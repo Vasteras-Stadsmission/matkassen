@@ -105,8 +105,8 @@ Before pulling, and again after a successful deploy, it keeps per repository:
 | `matkassen-postgres-rollback`      | `:previous`, the image the last PostgreSQL image update replaced (never pruned)        |
 
 "Newest" is the image's `org.opencontainers.image.created` label (the CI run
-time), not Docker's `Created` field, which keeps an old timestamp when a build
-is a GHA cache hit. Older `sha-*` tags stay in GHCR and can be pulled again.
+time), not Docker's `Created` field, which keeps an old timestamp when the
+builder reuses cached layers. Older `sha-*` tags stay in GHCR and can be pulled again.
 Cleanup runs before the 5 GiB free-space check, so a disk filled by old
 releases recovers on the next deploy instead of blocking it. Cleanup never
 force-removes an image, never prunes all unused images (`-a`), and never
