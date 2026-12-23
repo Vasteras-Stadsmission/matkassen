@@ -19,7 +19,7 @@
 #   pulled again for a rollback.
 # - "Newest" is the OCI org.opencontainers.image.created label written by
 #   docker/metadata-action, i.e. the CI run time of the release. The image's
-#   own .Created is unreliable for our builds: a GHA cache hit keeps the
+#   own .Created is unreliable for our builds: a build from cached layers keeps the
 #   timestamp of the build that produced the cached layers, so consecutive
 #   releases can tie or appear older than they are. .Created is only the
 #   fallback for images without the label (e.g. the official postgres image).
