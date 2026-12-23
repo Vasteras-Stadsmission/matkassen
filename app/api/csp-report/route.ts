@@ -43,7 +43,7 @@ function isBrowserTranslation(blockedUri: unknown): boolean {
         (host === "fonts.gstatic.com" && path.startsWith("/s/i/productlogos/translate/")) ||
         (host === "www.gstatic.com" &&
             (path.startsWith("/_/translate_http/") ||
-                (path.startsWith("/images/branding/product/") && path.includes("/translate_"))))
+                (path.startsWith("/images/branding/") && path.includes("/translate_"))))
     );
 }
 

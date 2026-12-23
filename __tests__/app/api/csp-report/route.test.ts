@@ -122,6 +122,7 @@ describe("CSP report route", () => {
         "https://fonts.gstatic.com/s/i/productlogos/translate/v14/24px.svg",
         "https://www.gstatic.com/_/translate_http/_/ss/k=translate_http.tr.abc/m=el_main_css",
         "https://www.gstatic.com/images/branding/product/2x/translate_24dp.png",
+        "https://www.gstatic.com/images/branding/productlogos/translate_2026/v1/web-24dp/logo_translate_2026_color_2x_web_24dp.png",
         "https://api.brs.intl.miui.com/browser/openai/translate/batch?x=1",
     ])("skips browser translation noise: %s", async blockedUri => {
         const response = await POST(
