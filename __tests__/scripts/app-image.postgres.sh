@@ -103,4 +103,13 @@ HELP=$(docker exec "$RUN-web" curl -s -m 20 -o /dev/null -w '%{http_code}' -H "C
 docker logs "$RUN-web" >"$WORK/log" 2>&1
 check "the help pages find their modules" "$HELP" "200"
 
+# CSP blocks every script without the request's nonce, which a prerendered page can't have.
+NOT_FOUND=$(docker exec "$RUN-web" curl -s -i -m 20 http://localhost:3000/sv/auth/no-such-page || true)
+NONCE=$(sed -n "s/^content-security-policy:.*'nonce-\([^']*\)'.*/\1/p" <<<"$NOT_FOUND")
+BLOCKED=$(grep -o '<script[^>]*' <<<"$NOT_FOUND" | grep -vcF " nonce=\"$NONCE\"" || true)
+docker logs "$RUN-web" >"$WORK/log" 2>&1
+check "the 404 page has scripts" "$(grep -c '<script' <<<"$NOT_FOUND" | sed 's/^[1-9].*/yes/')" "yes"
+check "CSP lets every script on the 404 page run" \
+    "$(sed -n '1s/^HTTP[^ ]* \([0-9]*\).*/\1/p' <<<"$NOT_FOUND"), $BLOCKED blocked" "404, 0 blocked"
+
 [ "$FAILURES" -eq 0 ]
