@@ -1,34 +1,7 @@
-# This creates a local development environment with hot reloading
-# It's intentionally as similar as possible to the production environment
+# The database for local development; `pnpm run dev` starts it and runs Next.js on the host.
 # Make sure to have a .env file in the same directory as this file
 
 services:
-    web:
-        build:
-            context: .
-            dockerfile: Dockerfile.dev
-        ports:
-            - "3000:3000"
-        env_file:
-            - .env
-        depends_on:
-            - db
-        networks:
-            - my_network
-        volumes:
-            - .:/app # Mount entire directory for hot reloading
-            - /app/node_modules # Don't overwrite node_modules
-        environment:
-            - NODE_ENV=development # Enables hot reloading
-            - AUTH_URL=http://localhost:3000/api/auth # Development auth URL
-            - DATABASE_URL=postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB} # Connect to the db service on the Compose network
-            - NEXT_PUBLIC_BASE_URL=http://localhost:3000 # Development base URL
-            - NEXT_PUBLIC_BRAND_NAME=${NEXT_PUBLIC_BRAND_NAME:-DevApp} # Optional: Brand name (defaults to DevApp)
-            - HELLO_SMS_API_URL=https://api.hellosms.se/api/v1/sms/send # HelloSMS API endpoint
-            # Note: HELLO_SMS_FROM is intentionally not set here to allow smart truncation in branding.ts
-            # In dev, SMS_SENDER_NAME will default to BRAND_NAME (DevApp) if not explicitly set
-            - HELLO_SMS_TEST_MODE=true # Development mode - test SMS only
-
     db:
         image: postgres:19.0
         restart: always

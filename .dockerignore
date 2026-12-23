@@ -26,16 +26,16 @@ Thumbs.db
 
 # Docker files (exclude compose files but keep Dockerfiles)
 docker-compose*.yml
-Dockerfile.dev
 
 # TypeScript build info (these are regenerated)
 *.tsbuildinfo
 
-# Scripts: include only the ones needed in the backup image
+# Scripts: include only the ones needed in the images
 deploy.sh
 update.sh
 scripts/*
 !scripts/backup-db.sh
+!scripts/migrate.mjs
 !scripts/restore-drill-internal.sh
 
 # Logs

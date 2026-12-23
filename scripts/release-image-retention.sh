@@ -6,7 +6,7 @@
 #     source "$APP_DIR/scripts/release-image-retention.sh"
 #     prune_release_images ghcr.io/vasteras-stadsmission/matkassen 3 [protected-image-id...]
 #
-# Every deploy pulls a new immutable sha-* image (~1.5 GB for the app), and
+# Every deploy pulls a new immutable sha-* image (~0.3 GB for the app), and
 # `docker image prune` without -a never removes tagged images, so without a
 # bound the root filesystem eventually fails update.sh's free-space check.
 #

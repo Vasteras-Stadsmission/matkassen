@@ -14,16 +14,13 @@ COPY package.json pnpm-lock.yaml ./
 RUN --mount=type=cache,target=/app/.pnpm-store \
     pnpm install --frozen-lockfile --store-dir=/app/.pnpm-store
 
-# Stage 1b: Install only production dependencies
-FROM base AS deps-prod
-WORKDIR /app
-COPY package.json pnpm-lock.yaml ./
-RUN pnpm install --frozen-lockfile --prod
+# db:migrate and the seed script (docs/testing-guide.md) import these from node_modules.
+# Next.js bundles them into the server instead, so standalone has no copy. Neither has
+# dependencies of its own. -L because pnpm's entries are symlinks.
+RUN mkdir /runtime-deps && cp -RL node_modules/drizzle-orm node_modules/postgres /runtime-deps/
 
 # Stage 2: Build the application
-FROM base AS builder
-WORKDIR /app
-COPY --from=deps /app/node_modules ./node_modules
+FROM deps AS builder
 COPY . .
 # Set Node.js memory limit to prevent OOM errors during Next.js build
 ARG NODE_MAX_OLD_SPACE_SIZE=4096
@@ -57,17 +54,12 @@ COPY --from=builder --chown=nextjs:nodejs /app/public ./public
 COPY --from=builder --chown=nextjs:nodejs /app/.next/standalone ./
 COPY --from=builder --chown=nextjs:nodejs /app/.next/static ./.next/static
 
-# The below are needed for drizzle to work (db migrations inside the container)
+# Database migrations (pnpm run db:migrate)
 COPY --chown=nextjs:nodejs package.json ./
-COPY --chown=nextjs:nodejs drizzle.config.ts ./
-COPY --from=builder --chown=nextjs:nodejs /app/migrations ./migrations
-COPY --from=deps-prod --chown=nextjs:nodejs /app/node_modules ./node_modules
-
-# Copy DATABASE_SSL helper. drizzle.config.ts (used by `pnpm drizzle-kit
-# migrate` inside the container) does `require("./app/db/database-ssl.cjs")`.
-# Next.js tracing doesn't follow that path because drizzle.config.ts is read
-# by drizzle-kit, not bundled by Next, so the file must be copied explicitly.
-COPY --from=builder --chown=nextjs:nodejs /app/app/db/database-ssl.cjs ./app/db/database-ssl.cjs
+COPY --chown=nextjs:nodejs migrations ./migrations
+COPY --chown=nextjs:nodejs scripts/migrate.mjs ./scripts/
+COPY --chown=nextjs:nodejs app/db/database-ssl.cjs ./app/db/
+COPY --from=deps --chown=nextjs:nodejs /runtime-deps ./node_modules
 
 # Copy entrypoint script that conditionally runs migrations on startup (when RUN_MIGRATIONS_ON_STARTUP=true)
 COPY --chown=nextjs:nodejs docker-entrypoint.sh ./
